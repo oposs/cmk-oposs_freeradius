@@ -7,6 +7,7 @@
 #
 # Configuration: $MK_CONFDIR/oposs_freeradius.json (default /etc/check_mk),
 # keys host, port, secret, timeout, retries. A missing file means defaults.
+# The plugin removes group and other permissions from the file (secret).
 #
 # Part of https://github.com/oposs/cmk-oposs_freeradius
 
@@ -15,6 +16,7 @@ import hmac
 import json
 import os
 import socket
+import stat
 import struct
 import sys
 import time
@@ -192,10 +194,26 @@ def decode_attributes(response):
     return result
 
 
+def tighten_mode(path):
+    # type: (str) -> None
+    """Make our own config file private: it holds the secret.
+
+    The agent bakery cannot set a file mode, so a baked config may be
+    readable by others. Failures are ignored, they must not break the check.
+    """
+    try:
+        info = os.stat(path)
+        if info.st_uid == os.getuid() and info.st_mode & 0o077:
+            os.chmod(path, stat.S_IMODE(info.st_mode) & 0o700)
+    except OSError:
+        pass
+
+
 def load_config(path):
     # type: (str) -> Dict[str, Any]
     """Return DEFAULTS overridden by the JSON file at `path`, if it exists."""
     config = dict(DEFAULTS)
+    tighten_mode(path)
     try:
         with open(path) as handle:
             data = json.load(handle)

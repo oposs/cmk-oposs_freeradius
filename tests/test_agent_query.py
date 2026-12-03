@@ -1,7 +1,9 @@
 """Config handling, the UDP query and the section output of the agent plugin."""
 
 import json
+import os
 import socket
+import stat
 import threading
 import time
 
@@ -123,6 +125,42 @@ def test_load_config_overrides_and_ignores_unknown_keys(agent, tmp_path):
     config = agent.load_config(str(tmp_path / "oposs_freeradius.json"))
     expected = dict(agent.DEFAULTS, port=1812, secret="x")
     assert config == expected
+
+
+def test_load_config_tightens_readable_config(agent, tmp_path):
+    path = tmp_path / "oposs_freeradius.json"
+    write_config(tmp_path, secret="x")
+    os.chmod(str(path), 0o644)
+    config = agent.load_config(str(path))
+    assert config["secret"] == "x"
+    assert stat.S_IMODE(os.stat(str(path)).st_mode) == 0o600
+
+
+def test_load_config_keeps_private_config(agent, tmp_path, monkeypatch):
+    path = tmp_path / "oposs_freeradius.json"
+    write_config(tmp_path, secret="x")
+    os.chmod(str(path), 0o600)
+    calls = []
+    monkeypatch.setattr(agent.os, "chmod", lambda *args: calls.append(args))
+    assert agent.load_config(str(path))["secret"] == "x"
+    assert calls == []
+    assert stat.S_IMODE(os.stat(str(path)).st_mode) == 0o600
+
+
+def test_load_config_ignores_chmod_failure(agent, tmp_path, monkeypatch):
+    path = tmp_path / "oposs_freeradius.json"
+    write_config(tmp_path, secret="x")
+    os.chmod(str(path), 0o644)
+
+    def refuse(*args):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(agent.os, "chmod", refuse)
+    assert agent.load_config(str(path))["secret"] == "x"
+
+
+def test_load_config_missing_file_yields_defaults(agent, tmp_path):
+    assert agent.load_config(str(tmp_path / "oposs_freeradius.json")) == agent.DEFAULTS
 
 
 def test_main_bad_config_json(agent, capsys, tmp_path, monkeypatch):

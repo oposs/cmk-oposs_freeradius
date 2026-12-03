@@ -90,6 +90,11 @@ Configuration keys, all optional:
 - `timeout`: Seconds to wait for a reply per try. Default `2`.
 - `retries`: Further tries after a try without reply. Default `1`.
 
+The file holds the secret. On each run the plugin removes group and other
+permissions from it (mode `0600` for a `0644` file), as long as the file
+belongs to the user the agent runs as. This also covers the file the agent
+bakery writes.
+
 Then run a service discovery on the host.
 
 ## Levels
