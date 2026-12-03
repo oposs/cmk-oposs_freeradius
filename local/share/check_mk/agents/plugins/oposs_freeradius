@@ -17,6 +17,7 @@ import os
 import socket
 import struct
 import sys
+import time
 from typing import Any, Dict, Tuple
 
 SECTION_HEADER = "<<<oposs_freeradius:sep(0)>>>"
@@ -34,6 +35,22 @@ VTYPE_STATISTICS_TYPE = 127
 STATISTICS_ALL = 0x1F  # Auth | Acct | Proxy-Auth | Proxy-Acct | Internal
 
 HEADER = struct.Struct("!BBH16s")
+
+DEFAULTS = {
+    "host": "127.0.0.1",
+    "port": 18121,
+    "secret": "adminsecret",
+    "timeout": 2.0,
+    "retries": 1,
+}  # type: Dict[str, Any]
+
+CONFIG_TYPES = {
+    "host": str,
+    "port": int,
+    "secret": str,
+    "timeout": float,
+    "retries": int,
+}  # type: Dict[str, Any]
 
 # FreeRADIUS vendor attributes (share/dictionary.freeradius, v3.2.x) that the
 # status server returns for Statistics-Type All. All are 4-byte unsigned.
@@ -175,8 +192,84 @@ def decode_attributes(response):
     return result
 
 
+def load_config(path):
+    # type: (str) -> Dict[str, Any]
+    """Return DEFAULTS overridden by the JSON file at `path`, if it exists."""
+    config = dict(DEFAULTS)
+    try:
+        with open(path) as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return config
+    except OSError as exc:
+        raise RadiusError("cannot read config {}: {}".format(path, exc.strerror or type(exc).__name__))
+    except ValueError:
+        raise RadiusError("cannot read config {}: invalid JSON".format(path))
+    if not isinstance(data, dict):
+        raise RadiusError("cannot read config {}: not a JSON object".format(path))
+    for key, kind in CONFIG_TYPES.items():
+        if key not in data:
+            continue
+        value = data[key]
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise RadiusError("cannot read config {}: invalid value for {}".format(path, key))
+        try:
+            config[key] = kind(value)
+        except ValueError:
+            raise RadiusError("cannot read config {}: invalid value for {}".format(path, key))
+    return config
+
+
+def query(config):
+    # type: (Dict[str, Any]) -> Dict[str, int]
+    """Send a Status-Server request and return the decoded statistics."""
+    host, port = config["host"], int(config["port"])
+    secret = config["secret"].encode("utf-8")
+    timeout = float(config["timeout"])
+    tries = 1 + max(0, int(config["retries"]))
+    identifier = os.urandom(1)[0]
+    request = build_status_request(secret, identifier, os.urandom(16))
+    try:
+        family, socktype, proto, _name, address = socket.getaddrinfo(
+            host, port, 0, socket.SOCK_DGRAM)[0]
+        sock = socket.socket(family, socktype, proto)
+        try:
+            sock.connect(address)
+            for _try in range(tries):
+                sock.send(request)
+                deadline = time.monotonic() + timeout
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    sock.settimeout(remaining)
+                    try:
+                        response = sock.recv(4096)
+                    except socket.timeout:
+                        break
+                    if len(response) >= 2 and response[1] != identifier:
+                        continue  # a late reply to some other request
+                    verify_response(response, request, secret)
+                    return decode_attributes(response)
+        finally:
+            sock.close()
+    except OSError as exc:
+        raise RadiusError("{}:{}: {}".format(host, port, exc.strerror or type(exc).__name__))
+    raise RadiusError(
+        "no reply from {}:{} (status server not running or secret wrong)".format(host, port))
+
+
 def main():
     # type: () -> int
+    path = os.path.join(os.environ.get("MK_CONFDIR", "/etc/check_mk"), "oposs_freeradius.json")
+    try:
+        payload = {"version": FORMAT_VERSION, "attributes": query(load_config(path))}  # type: Dict[str, Any]
+    except RadiusError as exc:
+        payload = {"version": FORMAT_VERSION, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - never let a traceback reach the agent
+        payload = {"version": FORMAT_VERSION, "error": "internal error: {}".format(type(exc).__name__)}
+    sys.stdout.write(SECTION_HEADER + "\n")
+    sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
     return 0
 
 
