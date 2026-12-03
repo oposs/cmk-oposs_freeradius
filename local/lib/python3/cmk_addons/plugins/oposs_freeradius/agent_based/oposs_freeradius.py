@@ -7,20 +7,34 @@ The agent plugin prints one JSON line per run, either
 import json
 import time
 from dataclasses import dataclass
-from typing import Any, Mapping, MutableMapping, Optional
+from typing import Any, Callable, List, Mapping, MutableMapping, Optional, Tuple
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
     CheckResult,
     DiscoveryResult,
+    GetRateError,
     Metric,
     Result,
     Service,
     State,
     StringTable,
+    check_levels,
+    get_rate,
     get_value_store,
     render,
+)
+
+from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+    LENGTH,
+    PERCENT,
+    PPS,
+    SUMMARY_KEYS,
+    Group,
+    GROUPS,
+    metric_name,
+    param_key,
 )
 
 SECTION_VERSION = 1
@@ -116,6 +130,56 @@ def _check_server(attributes: Mapping[str, int], now: float) -> CheckResult:
         )
 
 
+_RENDER: Mapping[str, Callable[[float], str]] = {
+    LENGTH: lambda v: "%d" % v,
+    PPS: lambda v: "%d/s" % v,
+    PERCENT: lambda v: "%d %%" % v,
+}
+
+
+def _render_rate(value: float) -> str:
+    return "%.2f/s" % value
+
+
+def _check_group(
+    group: Group,
+    params: Mapping[str, Any],
+    attributes: Mapping[str, int],
+    value_store: MutableMapping[str, Any],
+    now: float,
+) -> Tuple[List[Any], int, int]:
+    """Results of one group, the number of rate counters seen and of rates computed."""
+    output: List[Any] = []
+    seen = computed = 0
+    for counter in group.counters:
+        if counter.attribute not in attributes:
+            continue
+        raw = attributes[counter.attribute]
+        name = metric_name(group, counter)
+        if group.rate:
+            seen += 1
+            try:
+                # raise_overflow: a counter that went down (restart) is skipped once.
+                value = get_rate(value_store, name, now, raw, raise_overflow=True)
+            except GetRateError:
+                continue
+            computed += 1
+            render_func = _render_rate
+        else:
+            value = float(raw)
+            render_func = _RENDER[counter.kind]
+        output.extend(check_levels(
+            value,
+            levels_upper=params.get(param_key(group, counter, "upper")),
+            levels_lower=params.get(param_key(group, counter, "lower")),
+            metric_name=name,
+            label="%s %s" % (group.label, counter.label),
+            render_func=render_func,
+            notice_only=(group.name, counter.key) not in SUMMARY_KEYS,
+        ))
+    return output, seen, computed
+
+
 def check_freeradius(
     params: Mapping[str, Any],
     section: Section,
@@ -127,6 +191,16 @@ def check_freeradius(
         yield Result(state=State.CRIT, summary=section.error)
         return
     yield from _check_server(section.attributes, now)
+
+    seen = computed = 0
+    for group in GROUPS:
+        output, group_seen, group_computed = _check_group(
+            group, params, section.attributes, value_store, now)
+        seen += group_seen
+        computed += group_computed
+        yield from output
+    if seen and not computed:
+        yield Result(state=State.OK, summary="Collecting data")
 
 
 def check_oposs_freeradius(params: Mapping[str, Any], section: Section) -> CheckResult:

@@ -155,3 +155,112 @@ def test_groups_cover_recorded_attributes():
     }
     assert set(recorded_attributes()) - status_only == set(mapped) - {
         "FreeRADIUS-Queue-Use-Percentage"}
+
+
+# --- counters ---------------------------------------------------------------
+
+
+def metrics_of(output):
+    return {m.name: m.value for m in output if isinstance(m, Metric)}
+
+
+def auth_only(**values):
+    names = {
+        "requests": "FreeRADIUS-Total-Access-Requests",
+        "rejects": "FreeRADIUS-Total-Access-Rejects",
+        "accepts": "FreeRADIUS-Total-Access-Accepts",
+    }
+    return ok_section({names[k]: v for k, v in values.items()})
+
+
+def test_counter_first_run_collecting():
+    output = run(auth_only(requests=100, rejects=4), store={})
+    assert Result(state=State.OK, summary="Collecting data") in output
+    assert [r for r in results_of(output) if r.summary == "Collecting data"] == [
+        Result(state=State.OK, summary="Collecting data")]
+    assert metrics_of(output) == {}
+
+
+def test_counter_rate():
+    store = {}
+    run(auth_only(requests=100), store=store, at=1000.0)
+    output = run(auth_only(requests=150), store=store, at=1010.0)
+    assert metrics_of(output)["oposs_freeradius_auth_requests"] == 5.0
+    assert not any(r.summary == "Collecting data" for r in results_of(output))
+    assert any(r.summary.startswith("Auth requests: 5.00/s") for r in results_of(output))
+
+
+def test_counter_reset_no_negative():
+    store = {}
+    run(auth_only(requests=100, rejects=50), store=store, at=1000.0)
+    output = run(auth_only(requests=150, rejects=3), store=store, at=1010.0)
+    metrics = metrics_of(output)
+    assert "oposs_freeradius_auth_rejects" not in metrics
+    assert metrics["oposs_freeradius_auth_requests"] == 5.0
+    assert all(v >= 0 for v in metrics.values())
+    # The counter that went down rates normally on the next run.
+    output = run(auth_only(requests=160, rejects=13), store=store, at=1020.0)
+    assert metrics_of(output)["oposs_freeradius_auth_rejects"] == 1.0
+
+
+def test_counter_upper_level_warn():
+    store = {}
+    params = {"auth_rejects_upper": ("fixed", (1.0, 5.0))}
+    run(auth_only(rejects=0), params=params, store=store, at=1000.0)
+    output = run(auth_only(rejects=20), params=params, store=store, at=1010.0)
+    assert State.WARN in {r.state for r in results_of(output)}
+
+
+def test_breached_notice_counter_is_visible():
+    store = {}
+    attrs = {"FreeRADIUS-Total-Auth-Dropped-Requests": 0}
+    params = {"auth_dropped_upper": ("fixed", (1.0, 5.0))}
+    run(ok_section(attrs), params=params, store=store, at=1000.0)
+    output = run(ok_section({"FreeRADIUS-Total-Auth-Dropped-Requests": 100}),
+                 params=params, store=store, at=1010.0)
+    crit = [r for r in results_of(output) if r.state is State.CRIT]
+    assert crit and crit[0].summary.startswith("Auth dropped")
+
+
+def test_lower_level():
+    store = {}
+    params = {"acct_requests_lower": ("fixed", (5.0, 1.0))}
+    attr = "FreeRADIUS-Total-Accounting-Requests"
+    run(ok_section({attr: 0}), params=params, store=store, at=1000.0)
+    output = run(ok_section({attr: 30}), params=params, store=store, at=1010.0)
+    assert State.WARN in {r.state for r in results_of(output)}
+
+
+def test_summary_and_details_split():
+    store = {}
+    attributes = recorded_attributes()
+    run(ok_section(attributes), store=store, at=START + 10)
+    output = run(ok_section(attributes), store=store, at=START + 20)
+    summaries = [r.summary for r in results_of(output) if r.summary]
+    labels = [s.split(":")[0] for s in summaries if s.endswith("/s")]
+    assert labels == ["Auth requests", "Auth accepts", "Auth rejects", "Acct requests"]
+    assert any(r.details.startswith("Proxy acct dropped") for r in results_of(output))
+
+
+def test_queue_gauge_no_store_needed():
+    output = run(ok_section({"FreeRADIUS-Queue-Len-Auth": 3,
+                             "FreeRADIUS-Queue-Use-Percentage": 12}), store={})
+    metrics = metrics_of(output)
+    assert metrics["oposs_freeradius_queue_len_auth"] == 3
+    assert metrics["oposs_freeradius_queue_use_percentage"] == 12
+    assert not any(r.summary == "Collecting data" for r in results_of(output))
+
+
+def test_all_recorded_counters_become_metrics():
+    store = {}
+    attributes = recorded_attributes()
+    run(ok_section(attributes), store=store, at=START + 10)
+    output = run(ok_section(attributes), store=store, at=START + 20)
+    expected = {counters.metric_name(g, c) for g in counters.GROUPS for c in g.counters
+                if c.attribute in attributes}
+    assert set(metrics_of(output)) == expected | {"oposs_freeradius_uptime"}
+
+
+def test_error_section_has_no_counters():
+    output = run(plugin.Section(attributes={}, error="boom"), store={})
+    assert metrics_of(output) == {}
