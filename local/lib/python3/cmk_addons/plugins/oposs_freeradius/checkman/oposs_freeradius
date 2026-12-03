@@ -1,0 +1,36 @@
+title: FreeRADIUS: Status Server Statistics
+agents: linux
+catalog: app/freeradius
+license: GPL
+distribution: check_mk
+description:
+ This check monitors FreeRADIUS 3.0 and 3.2 through its status virtual
+ server. The agent plugin {oposs_freeradius} sends a RADIUS Status-Server
+ request to {127.0.0.1:18121} and reports the FreeRADIUS statistics. It
+ needs Python 3.6 or later and no extra packages.
+
+ The status virtual server must be enabled: {status_server = yes} in
+ {radiusd.conf} and the site {sites-available/status} linked into
+ {sites-enabled}. The plugin reads host, port, secret, timeout and retries
+ from {/etc/check_mk/oposs_freeradius.json}, which the agent bakery rule
+ "FreeRADIUS status server (Linux)" writes.
+
+ The service shows the start time of the server, the thread counts and the
+ rates of authentication requests, accepts and rejects and of accounting
+ requests. The details list the uptime, the last reload and every other
+ counter: the remaining authentication and accounting counters, the proxy
+ authentication and proxy accounting counters, the queue lengths, the queue
+ packet rates and the queue use. Counters that grow are shown as rates per
+ second. Counters are informational unless levels are set with the rule
+ "FreeRADIUS".
+
+ The service is CRIT when the agent plugin reports an error, for example
+ "no reply from 127.0.0.1:18121 (status server not running or secret wrong)".
+ FreeRADIUS 3.2 drops a request with a wrong secret without an answer, so a
+ wrong secret shows up as this error. After a FreeRADIUS restart the counters
+ start from zero and the rates are skipped once. On the first check run after
+ discovery no rate exists yet and the service is OK with "Collecting data".
+
+discovery:
+ One service "FreeRADIUS" is created when the agent sends the
+ {oposs_freeradius} section, also when the section holds an error.
