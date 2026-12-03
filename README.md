@@ -235,7 +235,7 @@ GNU General Public License v2.0, see [LICENSE](LICENSE).
 
 ## Author
 
-Tobias Oetiker <tobi@oetiker.ch>
+Manuel Oetiker <manuel@oetiker.ch>
 
 ## Support
 
