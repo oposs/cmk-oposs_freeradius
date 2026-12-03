@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Agent bakery plugin: deploys the FreeRADIUS agent plugin and its JSON config.
 
 The rule is "FreeRADIUS status server (Linux)" (rulesets/bakery.py of the
@@ -7,8 +6,9 @@ $MK_CONFDIR/oposs_freeradius.json; keys left out fall back to its defaults.
 """
 
 import json
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any, Dict, Iterator, Mapping, Optional, Union
+from typing import Any
 
 from cmk.base.plugins.bakery.bakery_api.v1 import (
     OS,
@@ -25,7 +25,7 @@ _DEFAULTS = {
 }  # type: Dict[str, Any]
 
 
-def secret_from_conf(value: Any) -> Optional[str]:
+def secret_from_conf(value: Any) -> str | None:
     """Return the plain secret for a value of the rule's Password field.
 
     Checkmk 2.4.0 cmk-rulesets, form_specs/_preconfigured.py: Password is a
@@ -67,10 +67,10 @@ def _lookup_stored_password(pw_id: str) -> str:
     try:
         return lookup_for_bakery(pw_id)
     except ValueError:
-        raise ValueError("password store entry %s not found" % pw_id) from None
+        raise ValueError(f"password store entry {pw_id} not found") from None
 
 
-def _agent_config(conf: Mapping[str, Any]) -> Dict[str, Any]:
+def _agent_config(conf: Mapping[str, Any]) -> dict[str, Any]:
     cfg = {
         "host": str(conf.get("host", _DEFAULTS["host"])),
         "port": int(conf.get("port", _DEFAULTS["port"])),
@@ -84,8 +84,8 @@ def _agent_config(conf: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def get_oposs_freeradius_files(
-    conf: Optional[Mapping[str, Any]],
-) -> Iterator[Union[Plugin, PluginConfig]]:
+    conf: Mapping[str, Any] | None,
+) -> Iterator[Plugin | PluginConfig]:
     if conf is None or not conf.get("deploy", True):
         return
     interval = conf.get("interval")

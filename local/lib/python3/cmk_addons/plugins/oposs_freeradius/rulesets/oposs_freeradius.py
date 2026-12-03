@@ -1,6 +1,6 @@
 """Levels for the FreeRADIUS service: optional upper/lower levels per counter."""
 
-from typing import Any, Dict
+from typing import Any
 
 from cmk.rulesets.v1 import Help, Title
 from cmk.rulesets.v1.form_specs import (
@@ -14,12 +14,11 @@ from cmk.rulesets.v1.form_specs import (
     SimpleLevels,
 )
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition, Topic
-
 from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+    GROUPS,
     LENGTH,
     PERCENT,
     PPS,
-    GROUPS,
     Counter,
     Group,
     param_key,
@@ -54,11 +53,11 @@ def _levels(
 
 
 def _parameter_form() -> Dictionary:
-    elements: Dict[str, DictElement[Any]] = {}
+    elements: dict[str, DictElement[Any]] = {}
     for group in GROUPS:
         dict_group = DictGroup(title=Title("%s") % group.title)
         for counter in group.counters:
-            label = "%s %s" % (group.label, counter.label)
+            label = f"{group.label} {counter.label}"
             for key, direction, title in _DIRECTIONS:
                 elements[param_key(group, counter, key)] = DictElement(
                     parameter_form=_levels(group, counter, direction, title % label),

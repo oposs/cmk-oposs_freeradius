@@ -6,6 +6,7 @@ import types
 from pathlib import Path
 
 import pytest
+from cmk.base.cee.plugins.bakery import oposs_freeradius as bakery
 from cmk.rulesets.v1.form_specs import (
     BooleanChoice,
     Float,
@@ -15,8 +16,6 @@ from cmk.rulesets.v1.form_specs import (
     TimeSpan,
 )
 from cmk.rulesets.v1.rule_specs import AgentConfig
-
-from cmk.base.cee.plugins.bakery import oposs_freeradius as bakery
 from cmk_addons.plugins.oposs_freeradius.rulesets import bakery as bakery_rules
 
 
@@ -43,7 +42,7 @@ def password_store(monkeypatch):
         try:
             return store[pw_id]
         except KeyError:
-            raise ValueError("Password '%s' not found in /x/stored_passwords" % pw_id)
+            raise ValueError(f"Password '{pw_id}' not found in /x/stored_passwords")
 
     utils = types.ModuleType("cmk.utils")
     module = types.ModuleType("cmk.utils.password_store")

@@ -2,7 +2,6 @@
 
 from cmk.rulesets.v1.form_specs import Float, Integer, LevelDirection, SimpleLevels
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition
-
 from cmk_addons.plugins.oposs_freeradius.agent_based import oposs_freeradius as plugin
 from cmk_addons.plugins.oposs_freeradius.lib import counters
 from cmk_addons.plugins.oposs_freeradius.rulesets import oposs_freeradius as rulesets
@@ -45,9 +44,8 @@ def test_ruleset_level_forms():
 
 # --- graphing ---------------------------------------------------------------
 
-from cmk.graphing.v1 import graphs, metrics, perfometers  # noqa: E402
-
-from cmk_addons.plugins.oposs_freeradius.graphing import oposs_freeradius as graphing  # noqa: E402
+from cmk.graphing.v1 import graphs, metrics, perfometers
+from cmk_addons.plugins.oposs_freeradius.graphing import oposs_freeradius as graphing
 
 
 def defined(prefix, kind):
@@ -83,7 +81,7 @@ def test_graph_metrics_exist():
     known = check_metric_names()
     graph_list = defined("graph_", graphs.Graph).values()
     assert {g.name for g in graph_list} == {
-        "oposs_freeradius_%s_%s" % (group, kind)
+        f"oposs_freeradius_{group}_{kind}"
         for group in ("auth", "acct", "proxy_auth", "proxy_acct")
         for kind in ("traffic", "errors")} | {
         "oposs_freeradius_queue_length", "oposs_freeradius_queue_pps"}

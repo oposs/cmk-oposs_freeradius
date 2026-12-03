@@ -3,7 +3,6 @@ import hmac
 import struct
 
 import pytest
-
 from agent_plugin import load_agent
 from radius_helpers import make_reply, vsa, vsa_int
 

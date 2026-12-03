@@ -7,8 +7,9 @@ The agent plugin prints one JSON line per run, either
 
 import json
 import time
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
-from typing import Any, Callable, List, Mapping, MutableMapping, Optional, Tuple
+from typing import Any
 
 from cmk.agent_based.v2 import (
     AgentSection,
@@ -26,14 +27,13 @@ from cmk.agent_based.v2 import (
     get_value_store,
     render,
 )
-
 from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+    GROUPS,
     LENGTH,
     PERCENT,
     PPS,
     SUMMARY_KEYS,
     Group,
-    GROUPS,
     metric_name,
     param_key,
 )
@@ -52,19 +52,21 @@ THREADS = (
 @dataclass(frozen=True)
 class Section:
     attributes: Mapping[str, int]
-    error: Optional[str]
+    error: str | None
     # When the agent plugin received the counters; None for older plugins.
-    time: Optional[float] = None
+    time: float | None = None
 
 
-def _parse_payload(payload: Any) -> Optional[Section]:
+def _parse_payload(payload: Any) -> Section | None:
     if not isinstance(payload, dict) or "version" not in payload:
         return None
     if payload.get("version") != SECTION_VERSION:
         return Section(
             attributes={},
-            error="unsupported section version %r, update the agent plugin"
-            % payload.get("version"),
+            error=(
+                f"unsupported section version {payload.get('version')!r},"
+                " update the agent plugin"
+            ),
         )
     if "error" in payload:
         return Section(attributes={}, error=str(payload["error"]))
@@ -85,7 +87,7 @@ def _parse_payload(payload: Any) -> Optional[Section]:
     )
 
 
-def parse_oposs_freeradius(string_table: StringTable) -> Optional[Section]:
+def parse_oposs_freeradius(string_table: StringTable) -> Section | None:
     # The newest line wins should the section ever contain more than one.
     for row in reversed(string_table):
         if not row:
@@ -117,8 +119,8 @@ def _check_server(attributes: Mapping[str, int], now: float) -> CheckResult:
         yield Result(state=State.OK, summary="status server answered")
     else:
         uptime = max(0.0, float(now - start))
-        yield Result(state=State.OK, summary="running since %s" % render.datetime(start))
-        yield Result(state=State.OK, notice="Uptime: %s" % render.timespan(uptime))
+        yield Result(state=State.OK, summary=f"running since {render.datetime(start)}")
+        yield Result(state=State.OK, notice=f"Uptime: {render.timespan(uptime)}")
         yield Metric("oposs_freeradius_uptime", uptime)
 
     hup = attributes.get(HUP_TIME)
@@ -127,25 +129,25 @@ def _check_server(attributes: Mapping[str, int], now: float) -> CheckResult:
             yield Result(state=State.OK, notice="never reloaded")
         else:
             ago = max(0.0, float(now - hup))
-            yield Result(state=State.OK, notice="Last reload: %s ago" % render.timespan(ago))
+            yield Result(state=State.OK, notice=f"Last reload: {render.timespan(ago)} ago")
 
     threads = [(label, attributes[name]) for label, name in THREADS if name in attributes]
     if threads:
         yield Result(
             state=State.OK,
-            summary="threads " + " / ".join("%d %s" % (value, label) for label, value in threads),
+            summary="threads " + " / ".join(f"{int(value)} {label}" for label, value in threads),
         )
 
 
 _RENDER: Mapping[str, Callable[[float], str]] = {
-    LENGTH: lambda v: "%d" % v,
-    PPS: lambda v: "%d/s" % v,
-    PERCENT: lambda v: "%d %%" % v,
+    LENGTH: lambda v: f"{int(v)}",
+    PPS: lambda v: f"{int(v)}/s",
+    PERCENT: lambda v: f"{int(v)} %",
 }
 
 
 def _render_rate(value: float) -> str:
-    return "%.2f/s" % value
+    return f"{value:.2f}/s"
 
 
 def _rate_key(name: str) -> str:
@@ -157,8 +159,8 @@ def _counter_rate(
     name: str,
     raw: int,
     now: float,
-    sample_time: Optional[float],
-) -> Optional[float]:
+    sample_time: float | None,
+) -> float | None:
     """The rate of one counter, or None while there is none yet.
 
     The agent plugin may run asynchronously (cached output): the same sample
@@ -186,10 +188,10 @@ def _check_group(
     attributes: Mapping[str, int],
     value_store: MutableMapping[str, Any],
     now: float,
-    sample_time: Optional[float] = None,
-) -> Tuple[List[Any], int, int]:
+    sample_time: float | None = None,
+) -> tuple[list[Any], int, int]:
     """Results of one group, the number of rate counters seen and of rates computed."""
-    output: List[Any] = []
+    output: list[Any] = []
     seen = computed = 0
     for counter in group.counters:
         if counter.attribute not in attributes:
@@ -212,7 +214,7 @@ def _check_group(
             levels_upper=params.get(param_key(group, counter, "upper")),
             levels_lower=params.get(param_key(group, counter, "lower")),
             metric_name=name,
-            label="%s %s" % (group.label, counter.label),
+            label=f"{group.label} {counter.label}",
             render_func=render_func,
             notice_only=(group.name, counter.key) not in SUMMARY_KEYS,
         ))

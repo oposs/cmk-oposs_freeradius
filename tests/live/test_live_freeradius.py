@@ -38,14 +38,14 @@ HEADER_LINE = "<<<oposs_freeradius:sep(0)>>>"
 def podman(*args, check=True, timeout=120):
     return subprocess.run(["podman", *args], check=check, timeout=timeout,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          universal_newlines=True)
+                          text=True)
 
 
 def ensure_image(image):
     if podman("image", "exists", image, check=False).returncode == 0:
         return
     if podman("pull", "-q", image, check=False, timeout=600).returncode != 0:
-        pytest.skip("cannot pull {}".format(image))
+        pytest.skip(f"cannot pull {image}")
 
 
 def wait_ready(container, seconds=30):
@@ -61,8 +61,7 @@ def wait_ready(container, seconds=30):
 def radclient(container, packet_type, port, attributes):
     """Send one request from inside the FreeRADIUS container (traffic for the counters)."""
     podman("exec", container, "sh", "-c",
-           "printf '{}' | radclient -r 1 -t 2 127.0.0.1:{} {} testing123".format(
-               attributes, port, packet_type),
+           f"printf '{attributes}' | radclient -r 1 -t 2 127.0.0.1:{port} {packet_type} testing123",
            check=False)
 
 
@@ -76,7 +75,7 @@ def pod():
     try:
         server = name + "-radius"
         podman("run", "-d", "--pod", name, "--name", server, "--cpus=4",
-               "-v", "{}:/etc/freeradius/sites-enabled/status:ro,Z".format(SITE),
+               "-v", f"{SITE}:/etc/freeradius/sites-enabled/status:ro,Z",
                FREERADIUS_IMAGE, "-X")
         wait_ready(server)
         # A little traffic so that some counters are not 0: two rejected
@@ -97,8 +96,8 @@ def run_agent(pod, tmp_path, image, **config):
     (cfg / "oposs_freeradius.json").write_text(json.dumps(config))
     result = podman("run", "--rm", "--pod", pod, "--cpus=4",
                     "-e", "MK_CONFDIR=/cfg",
-                    "-v", "{}:/cfg:ro,Z".format(cfg),
-                    "-v", "{}:/plugin:ro,Z".format(PLUGIN_DIR),
+                    "-v", f"{cfg}:/cfg:ro,Z",
+                    "-v", f"{PLUGIN_DIR}:/plugin:ro,Z",
                     image, "python3", "/plugin/oposs_freeradius")
     lines = result.stdout.splitlines()
     assert lines[0] == HEADER_LINE, result.stdout
@@ -133,7 +132,7 @@ def test_live_wrong_secret(pod, tmp_path):
 
 
 def test_live_server_down(pod, tmp_path):
-    output, payload = run_agent(pod, tmp_path, PYTHON_IMAGES[-1], port=18122,
+    _output, payload = run_agent(pod, tmp_path, PYTHON_IMAGES[-1], port=18122,
                                 timeout=1, retries=0)
     assert "attributes" not in payload
     assert "no reply" in payload["error"] or "refused" in payload["error"]

@@ -6,7 +6,6 @@ are grouped, so the check, its ruleset and its graphs cannot drift apart.
 """
 
 from dataclasses import dataclass
-from typing import Tuple
 
 # How a counter is shown: a rate in 1/s computed from a growing counter, a
 # queue length, a packets-per-second gauge or a percentage gauge.
@@ -30,7 +29,7 @@ class Group:
     title: str  # used in graph and ruleset titles
     label: str  # prefixed to each counter label in the service output
     rate: bool
-    counters: Tuple[Counter, ...]
+    counters: tuple[Counter, ...]
 
 
 _P = "FreeRADIUS-"
@@ -75,7 +74,7 @@ def _acct_counters(total, acct, with_conflicts):
     return found
 
 
-GROUPS: Tuple[Group, ...] = (
+GROUPS: tuple[Group, ...] = (
     Group("auth", "Authentication", "Auth", True,
           _auth_counters("Total-Access", "Total-Auth", True)),
     Group("acct", "Accounting", "Acct", True,
@@ -107,9 +106,9 @@ SUMMARY_KEYS = (
 
 
 def metric_name(group: Group, counter: Counter) -> str:
-    return "oposs_freeradius_%s_%s" % (group.name, counter.key)
+    return f"oposs_freeradius_{group.name}_{counter.key}"
 
 
 def param_key(group: Group, counter: Counter, direction: str) -> str:
     """Key of a level parameter; `direction` is "upper" or "lower"."""
-    return "%s_%s_%s" % (group.name, counter.key, direction)
+    return f"{group.name}_{counter.key}_{direction}"

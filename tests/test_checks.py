@@ -4,9 +4,7 @@ import json
 import pathlib
 
 import pytest
-
 from cmk.agent_based.v2 import Metric, Result, Service, State
-
 from cmk_addons.plugins.oposs_freeradius.agent_based import oposs_freeradius as plugin
 from cmk_addons.plugins.oposs_freeradius.lib import counters
 
@@ -130,7 +128,7 @@ def test_without_start_time_is_ok():
 
 def test_registered_check_uses_clock(monkeypatch):
     monkeypatch.setattr(plugin.time, "time", lambda: START + 3600)
-    monkeypatch.setattr(plugin, "get_value_store", lambda: {})
+    monkeypatch.setattr(plugin, "get_value_store", dict)
     output = list(plugin.check_oposs_freeradius({}, ok_section(recorded_attributes())))
     assert Metric("oposs_freeradius_uptime", 3600.0) in output
 

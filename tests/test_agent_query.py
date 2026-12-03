@@ -8,7 +8,6 @@ import threading
 import time
 
 import pytest
-
 from agent_plugin import load_agent
 from radius_helpers import make_reply, vsa_int
 
@@ -40,7 +39,7 @@ class FakeStatusServer:
         while not self._stop.is_set():
             try:
                 data, addr = self.sock.recvfrom(4096)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             self.received.append(data)
             for reply in self.respond(data):
@@ -192,10 +191,9 @@ def test_query_bad_authenticator_is_an_error(agent):
     def respond(request):
         return [make_reply(request, b"other-secret", attrs=vsa_int(128, 1))]
 
-    with FakeStatusServer(respond) as server:
-        with pytest.raises(agent.RadiusError) as excinfo:
-            agent.query(dict(agent.DEFAULTS, port=server.port,
-                             secret=secret.decode(), timeout=1, retries=0))
+    with FakeStatusServer(respond) as server, pytest.raises(agent.RadiusError) as excinfo:
+        agent.query(dict(agent.DEFAULTS, port=server.port,
+                         secret=secret.decode(), timeout=1, retries=0))
     assert "does not verify" in str(excinfo.value)
     assert "testing123" not in str(excinfo.value)
 
