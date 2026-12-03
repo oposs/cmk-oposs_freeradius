@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+# Checkmk agent plugin: FreeRADIUS status server statistics.
+#
+# Sends a RADIUS Status-Server request (RFC 5997) to the FreeRADIUS status
+# virtual server and prints the FreeRADIUS statistics attributes as JSON.
+# Uses the Python standard library only and runs on Python 3.6 or later.
+#
+# Configuration: $MK_CONFDIR/oposs_freeradius.json (default /etc/check_mk),
+# keys host, port, secret, timeout, retries. A missing file means defaults.
+#
+# Part of https://github.com/oposs/cmk-oposs_freeradius
+
+import hashlib
+import hmac
+import json
+import os
+import socket
+import struct
+import sys
+from typing import Any, Dict, Tuple
+
+SECTION_HEADER = "<<<oposs_freeradius:sep(0)>>>"
+FORMAT_VERSION = 1
+
+CODE_ACCESS_ACCEPT = 2
+CODE_ACCESS_REJECT = 3
+CODE_STATUS_SERVER = 12
+
+ATTR_VENDOR_SPECIFIC = 26
+ATTR_MESSAGE_AUTHENTICATOR = 80
+
+VENDOR_FREERADIUS = 11344
+VTYPE_STATISTICS_TYPE = 127
+STATISTICS_ALL = 0x1F  # Auth | Acct | Proxy-Auth | Proxy-Acct | Internal
+
+HEADER = struct.Struct("!BBH16s")
+
+# FreeRADIUS vendor attributes (share/dictionary.freeradius, v3.2.x) that the
+# status server returns for Statistics-Type All. All are 4-byte unsigned.
+ATTRIBUTES = {
+    128: ("FreeRADIUS-Total-Access-Requests", "integer"),
+    129: ("FreeRADIUS-Total-Access-Accepts", "integer"),
+    130: ("FreeRADIUS-Total-Access-Rejects", "integer"),
+    131: ("FreeRADIUS-Total-Access-Challenges", "integer"),
+    132: ("FreeRADIUS-Total-Auth-Responses", "integer"),
+    133: ("FreeRADIUS-Total-Auth-Duplicate-Requests", "integer"),
+    134: ("FreeRADIUS-Total-Auth-Malformed-Requests", "integer"),
+    135: ("FreeRADIUS-Total-Auth-Invalid-Requests", "integer"),
+    136: ("FreeRADIUS-Total-Auth-Dropped-Requests", "integer"),
+    137: ("FreeRADIUS-Total-Auth-Unknown-Types", "integer"),
+    138: ("FreeRADIUS-Total-Proxy-Access-Requests", "integer"),
+    139: ("FreeRADIUS-Total-Proxy-Access-Accepts", "integer"),
+    140: ("FreeRADIUS-Total-Proxy-Access-Rejects", "integer"),
+    141: ("FreeRADIUS-Total-Proxy-Access-Challenges", "integer"),
+    142: ("FreeRADIUS-Total-Proxy-Auth-Responses", "integer"),
+    143: ("FreeRADIUS-Total-Proxy-Auth-Duplicate-Requests", "integer"),
+    144: ("FreeRADIUS-Total-Proxy-Auth-Malformed-Requests", "integer"),
+    145: ("FreeRADIUS-Total-Proxy-Auth-Invalid-Requests", "integer"),
+    146: ("FreeRADIUS-Total-Proxy-Auth-Dropped-Requests", "integer"),
+    147: ("FreeRADIUS-Total-Proxy-Auth-Unknown-Types", "integer"),
+    148: ("FreeRADIUS-Total-Accounting-Requests", "integer"),
+    149: ("FreeRADIUS-Total-Accounting-Responses", "integer"),
+    150: ("FreeRADIUS-Total-Acct-Duplicate-Requests", "integer"),
+    151: ("FreeRADIUS-Total-Acct-Malformed-Requests", "integer"),
+    152: ("FreeRADIUS-Total-Acct-Invalid-Requests", "integer"),
+    153: ("FreeRADIUS-Total-Acct-Dropped-Requests", "integer"),
+    154: ("FreeRADIUS-Total-Acct-Unknown-Types", "integer"),
+    155: ("FreeRADIUS-Total-Proxy-Accounting-Requests", "integer"),
+    156: ("FreeRADIUS-Total-Proxy-Accounting-Responses", "integer"),
+    157: ("FreeRADIUS-Total-Proxy-Acct-Duplicate-Requests", "integer"),
+    158: ("FreeRADIUS-Total-Proxy-Acct-Malformed-Requests", "integer"),
+    159: ("FreeRADIUS-Total-Proxy-Acct-Invalid-Requests", "integer"),
+    160: ("FreeRADIUS-Total-Proxy-Acct-Dropped-Requests", "integer"),
+    161: ("FreeRADIUS-Total-Proxy-Acct-Unknown-Types", "integer"),
+    162: ("FreeRADIUS-Queue-Len-Internal", "integer"),
+    163: ("FreeRADIUS-Queue-Len-Proxy", "integer"),
+    164: ("FreeRADIUS-Queue-Len-Auth", "integer"),
+    165: ("FreeRADIUS-Queue-Len-Acct", "integer"),
+    166: ("FreeRADIUS-Queue-Len-Detail", "integer"),
+    176: ("FreeRADIUS-Stats-Start-Time", "date"),
+    177: ("FreeRADIUS-Stats-HUP-Time", "date"),
+    181: ("FreeRADIUS-Queue-PPS-In", "integer"),
+    182: ("FreeRADIUS-Queue-PPS-Out", "integer"),
+    183: ("FreeRADIUS-Queue-Use-Percentage", "integer"),
+    191: ("FreeRADIUS-Total-Auth-Conflicts", "integer"),
+    192: ("FreeRADIUS-Total-Acct-Conflicts", "integer"),
+    193: ("FreeRADIUS-Stats-Threads-Active", "integer"),
+    194: ("FreeRADIUS-Stats-Threads-Total", "integer"),
+    195: ("FreeRADIUS-Stats-Threads-Max", "integer"),
+}  # type: Dict[int, Tuple[str, str]]
+
+
+class RadiusError(Exception):
+    """A failure to report in the section. Messages never contain the secret."""
+
+
+def build_status_request(secret, identifier, authenticator, stats_type=STATISTICS_ALL):
+    # type: (bytes, int, bytes, int) -> bytes
+    stats = struct.pack(
+        "!BBIBBI", ATTR_VENDOR_SPECIFIC, 12, VENDOR_FREERADIUS,
+        VTYPE_STATISTICS_TYPE, 6, stats_type,
+    )
+    ma_empty = struct.pack("!BB", ATTR_MESSAGE_AUTHENTICATOR, 18) + bytes(16)
+    attrs = ma_empty + stats
+    packet = HEADER.pack(CODE_STATUS_SERVER, identifier, HEADER.size + len(attrs), authenticator) + attrs
+    ma = hmac.new(secret, packet, hashlib.md5).digest()
+    ma_start = HEADER.size + 2
+    return packet[:ma_start] + ma + packet[ma_start + 16:]
+
+
+def _iter_attributes(packet):
+    # type: (bytes) -> Any
+    """Yield (type, offset of value, value) for each attribute of a packet."""
+    length = struct.unpack("!H", packet[2:4])[0]
+    pos = HEADER.size
+    while pos < length:
+        if pos + 2 > length:
+            raise RadiusError("malformed reply: truncated attribute")
+        atype, alen = packet[pos], packet[pos + 1]
+        if alen < 2 or pos + alen > length:
+            raise RadiusError("malformed reply: bad attribute length")
+        yield atype, pos + 2, packet[pos + 2:pos + alen]
+        pos += alen
+
+
+def verify_response(response, request, secret):
+    # type: (bytes, bytes, bytes) -> None
+    if len(response) < HEADER.size:
+        raise RadiusError("malformed reply: too short")
+    code, identifier, length, resp_auth = HEADER.unpack(response[:HEADER.size])
+    if length < HEADER.size or length > len(response):
+        raise RadiusError("malformed reply: length field does not match")
+    response = response[:length]
+    if identifier != request[1]:
+        raise RadiusError("reply identifier does not match the request")
+    req_auth = request[4:20]
+    expected = hashlib.md5(response[:4] + req_auth + response[HEADER.size:] + secret).digest()
+    if not hmac.compare_digest(expected, resp_auth):
+        raise RadiusError("reply authenticator does not verify (wrong secret?)")
+    for atype, offset, value in _iter_attributes(response):
+        if atype != ATTR_MESSAGE_AUTHENTICATOR:
+            continue
+        if len(value) != 16:
+            raise RadiusError("malformed reply: bad Message-Authenticator")
+        draft = response[:4] + req_auth + response[HEADER.size:offset] + bytes(16) + response[offset + 16:]
+        if not hmac.compare_digest(hmac.new(secret, draft, hashlib.md5).digest(), value):
+            raise RadiusError("reply Message-Authenticator does not verify (wrong secret?)")
+    if code == CODE_ACCESS_REJECT:
+        raise RadiusError("status request rejected by the server (client not allowed or secret wrong)")
+    if code != CODE_ACCESS_ACCEPT:
+        raise RadiusError("unexpected reply code {}".format(code))
+
+
+def decode_attributes(response):
+    # type: (bytes) -> Dict[str, int]
+    result = {}  # type: Dict[str, int]
+    for atype, _offset, value in _iter_attributes(response):
+        if atype != ATTR_VENDOR_SPECIFIC or len(value) < 4:
+            continue
+        if struct.unpack("!I", value[:4])[0] != VENDOR_FREERADIUS:
+            continue
+        pos = 4
+        while pos < len(value):
+            if pos + 2 > len(value):
+                raise RadiusError("malformed reply: truncated vendor attribute")
+            vtype, vlen = value[pos], value[pos + 1]
+            if vlen < 2 or pos + vlen > len(value):
+                raise RadiusError("malformed reply: bad vendor attribute length")
+            data = value[pos + 2:pos + vlen]
+            pos += vlen
+            if len(data) != 4:
+                continue
+            name = ATTRIBUTES.get(vtype, ("FreeRADIUS-Attr-{}".format(vtype), "integer"))[0]
+            result[name] = struct.unpack("!I", data)[0]
+    return result
+
+
+def main():
+    # type: () -> int
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
