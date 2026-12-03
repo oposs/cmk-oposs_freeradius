@@ -1,5 +1,8 @@
 # Checkmk FreeRADIUS Status Server Plugin
 
+[![CI](https://github.com/oposs/cmk-oposs_freeradius/actions/workflows/ci.yml/badge.svg)](https://github.com/oposs/cmk-oposs_freeradius/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/oposs/cmk-oposs_freeradius)](https://github.com/oposs/cmk-oposs_freeradius/releases/latest)
+
 Monitors FreeRADIUS 3.0 and 3.2 through its status virtual server. An agent
 plugin on the FreeRADIUS host sends a RADIUS Status-Server request to
 `127.0.0.1:18121` and passes the statistics to Checkmk. The plugin speaks
