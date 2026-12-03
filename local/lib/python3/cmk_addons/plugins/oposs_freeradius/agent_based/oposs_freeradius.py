@@ -5,6 +5,10 @@ The agent plugin prints one JSON line per run, either
 {"version": 1, "error": "..."}. Older agent plugins send no "time".
 """
 
+# Create release PR writes the released version here (version_files in
+# .github/repo-infra.json)
+__version__ = "0.0.0"
+
 import json
 import time
 from collections.abc import Callable, Mapping, MutableMapping
