@@ -1,7 +1,8 @@
 """FreeRADIUS status server: section parser and the "FreeRADIUS" service.
 
 The agent plugin prints one JSON line per run, either
-{"version": 1, "attributes": {...}} or {"version": 1, "error": "..."}.
+{"version": 1, "time": <sample time>, "attributes": {...}} or
+{"version": 1, "error": "..."}. Older agent plugins send no "time".
 """
 
 import json
@@ -52,6 +53,8 @@ THREADS = (
 class Section:
     attributes: Mapping[str, int]
     error: Optional[str]
+    # When the agent plugin received the counters; None for older plugins.
+    time: Optional[float] = None
 
 
 def _parse_payload(payload: Any) -> Optional[Section]:
@@ -68,6 +71,9 @@ def _parse_payload(payload: Any) -> Optional[Section]:
     attributes = payload.get("attributes")
     if not isinstance(attributes, dict):
         return None
+    sample_time = payload.get("time")
+    if isinstance(sample_time, bool) or not isinstance(sample_time, (int, float)):
+        sample_time = None
     return Section(
         attributes={
             str(name): value
@@ -75,6 +81,7 @@ def _parse_payload(payload: Any) -> Optional[Section]:
             if isinstance(value, int) and not isinstance(value, bool)
         },
         error=None,
+        time=None if sample_time is None else float(sample_time),
     )
 
 
@@ -141,12 +148,45 @@ def _render_rate(value: float) -> str:
     return "%.2f/s" % value
 
 
+def _rate_key(name: str) -> str:
+    return name + ".last_rate"
+
+
+def _counter_rate(
+    value_store: MutableMapping[str, Any],
+    name: str,
+    raw: int,
+    now: float,
+    sample_time: Optional[float],
+) -> Optional[float]:
+    """The rate of one counter, or None while there is none yet.
+
+    The agent plugin may run asynchronously (cached output): the same sample
+    then reaches several checks. A repeated sample yields the last rate again
+    rather than 0/s now and a spike once a fresh sample arrives.
+    """
+    if sample_time is not None:
+        last = value_store.get(name)
+        if isinstance(last, tuple) and len(last) == 2 and last[0] == sample_time:
+            return value_store.get(_rate_key(name))
+    try:
+        # raise_overflow: a counter that went down (restart) is skipped once.
+        rate = get_rate(value_store, name, now if sample_time is None else sample_time,
+                        raw, raise_overflow=True)
+    except GetRateError:
+        value_store.pop(_rate_key(name), None)
+        return None
+    value_store[_rate_key(name)] = rate
+    return rate
+
+
 def _check_group(
     group: Group,
     params: Mapping[str, Any],
     attributes: Mapping[str, int],
     value_store: MutableMapping[str, Any],
     now: float,
+    sample_time: Optional[float] = None,
 ) -> Tuple[List[Any], int, int]:
     """Results of one group, the number of rate counters seen and of rates computed."""
     output: List[Any] = []
@@ -158,11 +198,10 @@ def _check_group(
         name = metric_name(group, counter)
         if group.rate:
             seen += 1
-            try:
-                # raise_overflow: a counter that went down (restart) is skipped once.
-                value = get_rate(value_store, name, now, raw, raise_overflow=True)
-            except GetRateError:
+            rate = _counter_rate(value_store, name, raw, now, sample_time)
+            if rate is None:
                 continue
+            value = rate
             computed += 1
             render_func = _render_rate
         else:
@@ -195,7 +234,7 @@ def check_freeradius(
     seen = computed = 0
     for group in GROUPS:
         output, group_seen, group_computed = _check_group(
-            group, params, section.attributes, value_store, now)
+            group, params, section.attributes, value_store, now, section.time)
         seen += group_seen
         computed += group_computed
         yield from output

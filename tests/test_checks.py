@@ -264,3 +264,67 @@ def test_all_recorded_counters_become_metrics():
 def test_error_section_has_no_counters():
     output = run(plugin.Section(attributes={}, error="boom"), store={})
     assert metrics_of(output) == {}
+
+
+# --- asynchronous agent plugin (cached output) ------------------------------
+
+
+def sampled(sample_time, **values):
+    section = auth_only(**values)
+    return plugin.Section(attributes=section.attributes, error=None, time=sample_time)
+
+
+def test_parse_carries_sample_time():
+    section = plugin.parse_oposs_freeradius(payload_table(
+        {"version": 1, "time": 1796312504.25, "attributes": {"FreeRADIUS-Total-Access-Requests": 2}}))
+    assert section.time == 1796312504.25
+    assert section.attributes == {"FreeRADIUS-Total-Access-Requests": 2}
+
+
+def test_parse_without_sample_time():
+    section = plugin.parse_oposs_freeradius(payload_table({"version": 1, "attributes": {}}))
+    assert section.time is None
+
+
+def test_cached_output_repeats_previous_rate_without_spike():
+    store = {}
+    run(sampled(1000.0, requests=100), store=store, at=1005.0)
+    output = run(sampled(1300.0, requests=400), store=store, at=1305.0)
+    assert metrics_of(output)["oposs_freeradius_auth_requests"] == 1.0
+    # The agent plugin runs every 300 s, the check every 60 s: cached output.
+    output = run(sampled(1300.0, requests=400), store=store, at=1365.0)
+    assert metrics_of(output)["oposs_freeradius_auth_requests"] == 1.0
+    assert not any(r.summary == "Collecting data" for r in results_of(output))
+    output = run(sampled(1300.0, requests=400), store=store, at=1425.0)
+    assert metrics_of(output)["oposs_freeradius_auth_requests"] == 1.0
+    # The next fresh sample covers 300 s, not the 60 s since the last check.
+    output = run(sampled(1600.0, requests=700), store=store, at=1605.0)
+    assert metrics_of(output)["oposs_freeradius_auth_requests"] == 1.0
+
+
+def test_cached_output_before_first_rate_is_collecting():
+    store = {}
+    run(sampled(1000.0, requests=100), store=store, at=1005.0)
+    output = run(sampled(1000.0, requests=100), store=store, at=1065.0)
+    assert Result(state=State.OK, summary="Collecting data") in output
+    assert metrics_of(output) == {}
+
+
+def test_three_samples_300s_apart_with_checks_in_between():
+    store = {}
+    seen = []
+    for sample_time, requests in ((0.0, 0), (300.0, 600), (600.0, 1500)):
+        for offset in (10.0, 70.0, 130.0, 190.0, 250.0):
+            output = run(sampled(1000.0 + sample_time, requests=requests),
+                         store=store, at=1000.0 + sample_time + offset)
+            seen.append(metrics_of(output).get("oposs_freeradius_auth_requests"))
+    assert seen == [None] * 5 + [2.0] * 5 + [3.0] * 5
+
+
+def test_queue_gauge_unaffected_by_cached_output():
+    store = {}
+    section = plugin.Section(attributes={"FreeRADIUS-Queue-Len-Auth": 3}, error=None,
+                             time=1000.0)
+    run(section, store=store, at=1005.0)
+    output = run(section, store=store, at=1065.0)
+    assert metrics_of(output)["oposs_freeradius_queue_len_auth"] == 3

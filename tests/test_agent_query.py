@@ -76,7 +76,12 @@ def test_main_success_prints_section(agent, capsys, tmp_path, monkeypatch):
         write_config(tmp_path, host="127.0.0.1", port=server.port, secret=secret,
                      timeout=1, retries=0)
         monkeypatch.setenv("MK_CONFDIR", str(tmp_path))
+        before = time.time()
         _lines, payload = run_main(agent, capsys)
+        after = time.time()
+    sample_time = payload.pop("time")
+    assert isinstance(sample_time, float)
+    assert before <= sample_time <= after
     assert payload == {"version": 1, "attributes": {"FreeRADIUS-Total-Access-Requests": 5}}
 
 
@@ -109,6 +114,7 @@ def test_main_missing_config_uses_defaults(agent, capsys, tmp_path, monkeypatch)
     monkeypatch.setattr(agent, "query", fake_query)
     _lines, payload = run_main(agent, capsys)
     assert seen == [agent.DEFAULTS]
+    assert isinstance(payload.pop("time"), float)
     assert payload == {"version": 1, "attributes": {}}
 
 
