@@ -1,0 +1,25 @@
+# FreeRADIUS status virtual server for the live test, mounted as
+# /etc/freeradius/sites-enabled/status in docker.io/freeradius/freeradius-server
+# (3.2.x; /etc/raddb is a symlink to /etc/freeradius there). radiusd.conf in
+# that image already has "status_server = yes". Same content as the shipped
+# sites-available/status.
+server status {
+	listen {
+		type = status
+		ipaddr = 127.0.0.1
+		port = 18121
+	}
+
+	client admin {
+		ipaddr = 127.0.0.1
+		secret = adminsecret
+	}
+
+	authorize {
+		ok
+
+		Autz-Type Status-Server {
+			ok
+		}
+	}
+}
