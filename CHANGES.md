@@ -9,8 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### New
 
-- Monitor FreeRADIUS through its status server with a standard-library-only agent plugin.
-
 ### Changed
 
 ### Fixed
+
+## 0.1.0 - 2026-12-03
+
+### New
+
+- Monitor FreeRADIUS through its status server with a standard-library-only agent plugin.
