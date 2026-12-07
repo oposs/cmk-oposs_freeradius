@@ -28,7 +28,10 @@ description:
  "no reply from 127.0.0.1:18121 (status server not running or secret wrong)".
  FreeRADIUS 3.2 drops a request with a wrong secret without an answer, so a
  wrong secret shows up as this error. After a FreeRADIUS restart the counters
- start from zero and the rates are skipped once. On the first check run after
+ start from zero and the rates are skipped once. The service is WARN while
+ the uptime is below 10 minutes, and WARN when the status server accepts
+ "adminsecret", the FreeRADIUS example secret. The rule "FreeRADIUS" changes
+ both. On the first check run after
  discovery no rate exists yet and the service is OK with "Collecting data".
 
 discovery:

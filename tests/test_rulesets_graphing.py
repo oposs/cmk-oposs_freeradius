@@ -1,6 +1,13 @@
 """The ruleset and the graphing definitions agree with the check."""
 
-from cmk.rulesets.v1.form_specs import Float, Integer, LevelDirection, SimpleLevels
+from cmk.rulesets.v1.form_specs import (
+    Float,
+    Integer,
+    LevelDirection,
+    ServiceState,
+    SimpleLevels,
+    TimeSpan,
+)
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition
 from cmk_addons.plugins.oposs_freeradius.agent_based import oposs_freeradius as plugin
 from cmk_addons.plugins.oposs_freeradius.lib import counters
@@ -25,6 +32,7 @@ def test_ruleset_keys_cover_every_counter():
     elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
     expected = {counters.param_key(g, c, d)
                 for g in counters.GROUPS for c in g.counters for d in ("upper", "lower")}
+    expected |= {"uptime_lower", "default_secret_state"}
     assert set(elements) == expected
     assert not any(e.required for e in elements.values())
 
@@ -40,6 +48,18 @@ def test_ruleset_level_forms():
     assert lower.level_direction is LevelDirection.LOWER
     assert isinstance(elements["queue_len_auth_upper"].parameter_form.form_spec_template, Integer)
     assert elements["queue_use_percentage_upper"].parameter_form.form_spec_template.unit_symbol == "%"
+
+
+def test_ruleset_server_forms():
+    elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
+    uptime = elements["uptime_lower"].parameter_form
+    assert isinstance(uptime, SimpleLevels)
+    assert uptime.level_direction is LevelDirection.LOWER
+    assert uptime.prefill_fixed_levels.value == plugin.DEFAULT_UPTIME_LOWER[1]
+    assert isinstance(uptime.form_spec_template, TimeSpan)
+    state = elements["default_secret_state"].parameter_form
+    assert isinstance(state, ServiceState)
+    assert state.prefill.value == ServiceState.WARN
 
 
 # --- graphing ---------------------------------------------------------------

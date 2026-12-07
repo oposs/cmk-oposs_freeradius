@@ -83,7 +83,8 @@ def test_main_success_prints_section(agent, capsys, tmp_path, monkeypatch):
     sample_time = payload.pop("time")
     assert isinstance(sample_time, float)
     assert before <= sample_time <= after
-    assert payload == {"version": 1, "attributes": {"FreeRADIUS-Total-Access-Requests": 5}}
+    assert payload == {"version": 1, "attributes": {"FreeRADIUS-Total-Access-Requests": 5},
+                       "default_secret": False}
 
 
 def test_main_timeout_hides_secret(agent, capsys, tmp_path, monkeypatch):
@@ -116,7 +117,7 @@ def test_main_missing_config_uses_defaults(agent, capsys, tmp_path, monkeypatch)
     _lines, payload = run_main(agent, capsys)
     assert seen == [agent.DEFAULTS]
     assert isinstance(payload.pop("time"), float)
-    assert payload == {"version": 1, "attributes": {}}
+    assert payload == {"version": 1, "attributes": {}, "default_secret": True}
 
 
 def test_load_config_overrides_and_ignores_unknown_keys(agent, tmp_path):
@@ -207,3 +208,29 @@ def test_main_unexpected_exception(agent, capsys, tmp_path, monkeypatch):
     lines, payload = run_main(agent, capsys)
     assert payload == {"version": 1, "error": "internal error: ValueError"}
     assert all("s3cr3t" not in line for line in lines)
+
+
+def test_main_reports_default_secret(agent, capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv("MK_CONFDIR", str(tmp_path))
+    monkeypatch.setattr(agent, "query", lambda config: {})
+    _lines, payload = run_main(agent, capsys)
+    assert payload["default_secret"] is True
+
+
+def test_main_reports_own_secret(agent, capsys, tmp_path, monkeypatch):
+    write_config(tmp_path, secret="my-own-secret")
+    monkeypatch.setenv("MK_CONFDIR", str(tmp_path))
+    monkeypatch.setattr(agent, "query", lambda config: {})
+    lines, payload = run_main(agent, capsys)
+    assert payload["default_secret"] is False
+    assert all("my-own-secret" not in line for line in lines)
+
+
+def test_error_payload_has_no_secret_flag(agent, capsys, tmp_path, monkeypatch):
+    def fail(config):
+        raise agent.RadiusError("no reply")
+
+    monkeypatch.setenv("MK_CONFDIR", str(tmp_path))
+    monkeypatch.setattr(agent, "query", fail)
+    _lines, payload = run_main(agent, capsys)
+    assert payload == {"version": 1, "error": "no reply"}

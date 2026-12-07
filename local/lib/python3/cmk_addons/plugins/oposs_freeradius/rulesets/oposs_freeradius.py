@@ -1,4 +1,4 @@
-"""Levels for the FreeRADIUS service: optional upper/lower levels per counter."""
+"""Parameters of the FreeRADIUS service: server state and levels per counter."""
 
 from typing import Any
 
@@ -11,7 +11,10 @@ from cmk.rulesets.v1.form_specs import (
     Float,
     Integer,
     LevelDirection,
+    ServiceState,
     SimpleLevels,
+    TimeMagnitude,
+    TimeSpan,
 )
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition, Topic
 from cmk_addons.plugins.oposs_freeradius.lib.counters import (
@@ -52,8 +55,45 @@ def _levels(
     )
 
 
+def _server_elements() -> dict[str, DictElement[Any]]:
+    server = DictGroup(title=Title("Server"))
+    return {
+        "uptime_lower": DictElement(
+            parameter_form=SimpleLevels(
+                title=Title("Lower levels for the uptime"),
+                help_text=Help(
+                    "A short uptime means that FreeRADIUS was restarted. "
+                    "Default: WARN below 10 minutes."
+                ),
+                form_spec_template=TimeSpan(
+                    displayed_magnitudes=[
+                        TimeMagnitude.DAY, TimeMagnitude.HOUR,
+                        TimeMagnitude.MINUTE, TimeMagnitude.SECOND,
+                    ],
+                ),
+                level_direction=LevelDirection.LOWER,
+                prefill_fixed_levels=DefaultValue((600.0, 0.0)),
+            ),
+            group=server,
+            required=False,
+        ),
+        "default_secret_state": DictElement(
+            parameter_form=ServiceState(
+                title=Title("State when the status server uses the default secret"),
+                help_text=Help(
+                    "The agent plugin reports when it reaches the status server with "
+                    "\"adminsecret\", the FreeRADIUS example secret. Default: WARN."
+                ),
+                prefill=DefaultValue(ServiceState.WARN),
+            ),
+            group=server,
+            required=False,
+        ),
+    }
+
+
 def _parameter_form() -> Dictionary:
-    elements: dict[str, DictElement[Any]] = {}
+    elements: dict[str, DictElement[Any]] = _server_elements()
     for group in GROUPS:
         dict_group = DictGroup(title=Title("%s") % group.title)
         for counter in group.counters:
@@ -66,8 +106,8 @@ def _parameter_form() -> Dictionary:
                 )
     return Dictionary(
         help_text=Help(
-            "Levels on the FreeRADIUS status server counters. Rates are per second; "
-            "queue lengths and packets per second are current values."
+            "State of the FreeRADIUS server and levels on the status server counters. "
+            "Rates are per second; queue lengths and packets per second are current values."
         ),
         elements=elements,
     )

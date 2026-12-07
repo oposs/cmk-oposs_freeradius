@@ -285,11 +285,15 @@ def main():
     # type: () -> int
     path = os.path.join(os.environ.get("MK_CONFDIR", "/etc/check_mk"), "oposs_freeradius.json")
     try:
-        attributes = query(load_config(path))
+        config = load_config(path)
+        attributes = query(config)
         # The sample time lets the check compute rates from cached output
-        # (asynchronous agent plugin) correctly.
+        # (asynchronous agent plugin) correctly. default_secret tells the
+        # check that the status server accepts the FreeRADIUS example secret,
+        # without revealing the secret itself.
         payload = {
             "version": FORMAT_VERSION, "time": time.time(), "attributes": attributes,
+            "default_secret": config["secret"] == DEFAULTS["secret"],
         }  # type: Dict[str, Any]
     except RadiusError as exc:
         payload = {"version": FORMAT_VERSION, "error": str(exc)}
