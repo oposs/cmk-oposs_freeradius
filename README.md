@@ -150,13 +150,25 @@ second. Levels on authentication, accounting and proxy counters are rates per
 second; levels on queue lengths, queue packets per second and queue use apply
 to the current value.
 
+In its **Server** group the same rule sets:
+
+- `Lower levels for the uptime`: Default WARN below 10 minutes, which marks a
+  recent restart.
+- `State when the status server uses the default secret`: Default WARN.
+
 ## Service output
 
-The summary of the `FreeRADIUS` service shows the start time of the server,
-the thread counts and the rates of authentication requests, accepts and
-rejects and of accounting requests. The details list the uptime, the last
-reload and every other counter. A counter that breaches its levels also
-appears in the summary.
+The summary of the `FreeRADIUS` service shows the start time of the server
+in the local time of the site (`running since Dec 5 2026 06:45:46 CET`), the
+thread counts and the rates of authentication requests, accepts and rejects
+and of accounting requests. The details list the uptime, the last reload and
+every other counter. A counter that breaches its levels also appears in the
+summary, and so does the uptime while it is below its lower levels.
+
+When the agent plugin reaches the status server with `adminsecret`, the
+example secret of FreeRADIUS, the service shows
+`status server uses the default secret` and is WARN. Set your own secret in
+the `client admin` section of `sites-available/status` and in the agent rule.
 
 Counters that grow are shown as rates per second. After a restart of
 FreeRADIUS its counters start from zero; the check skips the rates once and

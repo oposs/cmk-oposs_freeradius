@@ -326,3 +326,80 @@ def test_queue_gauge_unaffected_by_cached_output():
     run(section, store=store, at=1005.0)
     output = run(section, store=store, at=1065.0)
     assert metrics_of(output)["oposs_freeradius_queue_len_auth"] == 3
+
+
+# --- start time format, restart detection, default secret -------------------
+
+
+def test_running_since_uses_local_time_with_zone(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    plugin.time.tzset()
+    try:
+        # 2026-12-05 05:45:46 UTC
+        output = run(ok_section({"FreeRADIUS-Stats-Start-Time": 1796449546}),
+                     at=1796449546 + 3600)
+    finally:
+        monkeypatch.delenv("TZ")
+        plugin.time.tzset()
+    assert results_of(output)[0].summary == "running since Dec 5 2026 06:45:46 CET"
+
+
+def test_uptime_below_default_level_warns():
+    output = run(ok_section(recorded_attributes()), at=START + 300)
+    states = {r.state for r in results_of(output)}
+    assert State.WARN in states
+    warn = [r for r in results_of(output) if r.state is State.WARN]
+    assert len(warn) == 1
+    assert warn[0].summary.startswith("Uptime: 5 minutes")
+    assert Metric("oposs_freeradius_uptime", 300.0) in output
+
+
+def test_uptime_above_default_level_is_ok():
+    output = run(ok_section(recorded_attributes()), at=START + 601)
+    assert all(r.state is State.OK for r in results_of(output))
+
+
+def test_uptime_levels_can_be_turned_off():
+    output = run(ok_section(recorded_attributes()),
+                 params={"uptime_lower": ("no_levels", None)}, at=START + 60)
+    assert all(r.state is State.OK for r in results_of(output))
+
+
+def test_uptime_levels_from_rule():
+    output = run(ok_section(recorded_attributes()),
+                 params={"uptime_lower": ("fixed", (7200.0, 1800.0))}, at=START + 600)
+    assert State.CRIT in {r.state for r in results_of(output)}
+
+
+def test_default_secret_warns_by_default():
+    section = plugin.Section(attributes=recorded_attributes(), error=None, default_secret=True)
+    output = run(section)
+    warn = [r for r in results_of(output) if r.state is State.WARN]
+    assert [r.summary for r in warn] == ["status server uses the default secret"]
+
+
+def test_default_secret_state_from_rule():
+    section = plugin.Section(attributes=recorded_attributes(), error=None, default_secret=True)
+    output = run(section, params={"default_secret_state": 0})
+    assert all(r.state is State.OK for r in results_of(output))
+    assert any("default secret" in r.details for r in results_of(output))
+
+
+def test_own_secret_or_old_agent_says_nothing():
+    for flag in (False, None):
+        section = plugin.Section(attributes=recorded_attributes(), error=None,
+                                 default_secret=flag)
+        output = run(section)
+        assert not any("default secret" in r.details for r in results_of(output))
+
+
+def test_parse_default_secret_flag():
+    for flag in (True, False):
+        section = plugin.parse_oposs_freeradius(payload_table(
+            {"version": 1, "attributes": {}, "default_secret": flag}))
+        assert section.default_secret is flag
+    section = plugin.parse_oposs_freeradius(payload_table({"version": 1, "attributes": {}}))
+    assert section.default_secret is None
+    section = plugin.parse_oposs_freeradius(payload_table(
+        {"version": 1, "attributes": {}, "default_secret": "yes"}))
+    assert section.default_secret is None

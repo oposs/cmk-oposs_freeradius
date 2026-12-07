@@ -1,8 +1,9 @@
 """FreeRADIUS status server: section parser and the "FreeRADIUS" service.
 
 The agent plugin prints one JSON line per run, either
-{"version": 1, "time": <sample time>, "attributes": {...}} or
-{"version": 1, "error": "..."}. Older agent plugins send no "time".
+{"version": 1, "time": <sample time>, "attributes": {...},
+"default_secret": <bool>} or {"version": 1, "error": "..."}. Older agent
+plugins send no "time" and no "default_secret".
 """
 
 # Create release PR writes the released version here (version_files in
@@ -13,6 +14,7 @@ import json
 import time
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from cmk.agent_based.v2 import (
@@ -21,7 +23,6 @@ from cmk.agent_based.v2 import (
     CheckResult,
     DiscoveryResult,
     GetRateError,
-    Metric,
     Result,
     Service,
     State,
@@ -59,6 +60,9 @@ class Section:
     error: str | None
     # When the agent plugin received the counters; None for older plugins.
     time: float | None = None
+    # Whether the status server accepts the FreeRADIUS example secret;
+    # None for older plugins.
+    default_secret: bool | None = None
 
 
 def _parse_payload(payload: Any) -> Section | None:
@@ -80,6 +84,9 @@ def _parse_payload(payload: Any) -> Section | None:
     sample_time = payload.get("time")
     if isinstance(sample_time, bool) or not isinstance(sample_time, (int, float)):
         sample_time = None
+    default_secret = payload.get("default_secret")
+    if not isinstance(default_secret, bool):
+        default_secret = None
     return Section(
         attributes={
             str(name): value
@@ -88,6 +95,7 @@ def _parse_payload(payload: Any) -> Section | None:
         },
         error=None,
         time=None if sample_time is None else float(sample_time),
+        default_secret=default_secret,
     )
 
 
@@ -117,15 +125,33 @@ def discover_oposs_freeradius(section: Section) -> DiscoveryResult:
     yield Service()
 
 
-def _check_server(attributes: Mapping[str, int], now: float) -> CheckResult:
+# A server that started less than 10 minutes ago is WARN: it was restarted.
+DEFAULT_UPTIME_LOWER = ("fixed", (600.0, 0.0))
+
+
+def _render_start(timestamp: float) -> str:
+    """Local time of the site in the style of "Dec 5 2026 06:45:46 CET"."""
+    moment = datetime.fromtimestamp(timestamp).astimezone()
+    return f"{moment:%b} {moment.day} {moment:%Y %H:%M:%S %Z}"
+
+
+def _check_server(
+    params: Mapping[str, Any], attributes: Mapping[str, int], now: float
+) -> CheckResult:
     start = attributes.get(START_TIME)
     if start is None:
         yield Result(state=State.OK, summary="status server answered")
     else:
         uptime = max(0.0, float(now - start))
-        yield Result(state=State.OK, summary=f"running since {render.datetime(start)}")
-        yield Result(state=State.OK, notice=f"Uptime: {render.timespan(uptime)}")
-        yield Metric("oposs_freeradius_uptime", uptime)
+        yield Result(state=State.OK, summary=f"running since {_render_start(start)}")
+        yield from check_levels(
+            uptime,
+            levels_lower=params.get("uptime_lower", DEFAULT_UPTIME_LOWER),
+            metric_name="oposs_freeradius_uptime",
+            label="Uptime",
+            render_func=render.timespan,
+            notice_only=True,
+        )
 
     hup = attributes.get(HUP_TIME)
     if hup is not None:
@@ -235,7 +261,12 @@ def check_freeradius(
     if section.error is not None:
         yield Result(state=State.CRIT, summary=section.error)
         return
-    yield from _check_server(section.attributes, now)
+    yield from _check_server(params, section.attributes, now)
+    if section.default_secret:
+        yield Result(
+            state=State(params.get("default_secret_state", State.WARN.value)),
+            summary="status server uses the default secret",
+        )
 
     seen = computed = 0
     for group in GROUPS:
