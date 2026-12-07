@@ -8,7 +8,7 @@ plugins send no "time" and no "default_secret".
 
 # Create release PR writes the released version here (version_files in
 # .github/repo-infra.json)
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 import json
 import time
