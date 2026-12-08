@@ -19,6 +19,7 @@ from cmk.rulesets.v1.form_specs import (
 )
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition, Topic
 from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+    DEFAULT_LEVELS,
     GROUPS,
     LENGTH,
     PERCENT,
@@ -35,7 +36,7 @@ _DIRECTIONS = (
 
 
 def _levels(
-    group: Group, counter: Counter, direction: LevelDirection, title: Title
+    group: Group, counter: Counter, key: str, direction: LevelDirection, title: Title
 ) -> SimpleLevels[Any]:
     if group.rate:
         template: Any = Float(unit_symbol="/s")
@@ -48,6 +49,9 @@ def _levels(
         template, prefill = Float(unit_symbol="%"), DefaultValue((0.0, 0.0))
     else:
         raise ValueError(counter.kind)
+    default = DEFAULT_LEVELS.get(param_key(group, counter, key))
+    if default is not None:
+        prefill = DefaultValue(default[1])
     return SimpleLevels(
         title=title,
         form_spec_template=template,
@@ -74,6 +78,20 @@ def _server_elements() -> dict[str, DictElement[Any]]:
                 ),
                 level_direction=LevelDirection.LOWER,
                 prefill_fixed_levels=DefaultValue((600.0, 0.0)),
+            ),
+            group=server,
+            required=False,
+        ),
+        "threads_busy_upper": DictElement(
+            parameter_form=SimpleLevels(
+                title=Title("Upper levels for busy threads"),
+                help_text=Help(
+                    "Active threads in percent of the maximum number of threads "
+                    "(max_servers). Default: WARN at 80 %, CRIT at 95 %."
+                ),
+                form_spec_template=Float(unit_symbol="%"),
+                level_direction=LevelDirection.UPPER,
+                prefill_fixed_levels=DefaultValue((80.0, 95.0)),
             ),
             group=server,
             required=False,
@@ -190,7 +208,7 @@ def _parameter_form() -> Dictionary:
             label = f"{group.label} {counter.label}"
             for key, direction, title in _DIRECTIONS:
                 elements[param_key(group, counter, key)] = DictElement(
-                    parameter_form=_levels(group, counter, direction, title % label),
+                    parameter_form=_levels(group, counter, key, direction, title % label),
                     group=dict_group,
                     required=False,
                 )
@@ -198,8 +216,10 @@ def _parameter_form() -> Dictionary:
         help_text=Help(
             "State of the FreeRADIUS server and levels on the status server counters. "
             "Rates are per second; queue lengths and packets per second are current values. "
-            "The response ratios have levels without a rule; set them to "
-            "\"No levels\" to turn them off."
+            "Dropped, duplicate, malformed and invalid requests, unknown packet types, "
+            "conflicts, queue lengths, queue use, busy threads and the response ratios "
+            "have default levels; \"No levels\" turns one off. Traffic rates have no "
+            "default levels."
         ),
         elements=elements,
     )

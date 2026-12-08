@@ -144,19 +144,38 @@ Run a service discovery on the host and accept the `FreeRADIUS` service.
 
 ### Levels
 
-All counters are informational by default. The two response ratios have
-levels without any rule. The rule **FreeRADIUS** under
-**Setup > Services > Service monitoring rules** sets upper and lower levels
-for any counter, for example an upper level on authentication rejects per
-second. Levels on authentication, accounting and proxy counters are rates per
-second; levels on queue lengths, queue packets per second and queue use apply
-to the current value.
+The service has default levels on the counters that report trouble. Levels
+on authentication, accounting and proxy counters are rates per second over
+the check interval; levels on queues apply to the current value.
 
-In its **Server** group the same rule sets:
+| Counter | WARN at | CRIT at |
+|---|---|---|
+| Dropped requests (auth, acct, proxy) | 0.1/s | 1/s |
+| Malformed requests | 0.1/s | 1/s |
+| Unknown packet types | 0.1/s | 1/s |
+| Conflicts (auth, acct) | 0.1/s | 1/s |
+| Duplicate requests | 1/s | 5/s |
+| Invalid requests (unknown clients) | 1/s | 10/s |
+| Queue length (internal, proxy, auth, acct) | 100 | 1000 |
+| Queue use | 50 % | 80 % |
+| Busy threads (active of max) | 80 % | 95 % |
+| Uptime (lower level) | below 10 minutes | |
+| Default secret `adminsecret` in use | WARN | |
+| Auth reject ratio (rejects of auth responses) | 90 % | 97 % |
+| Acct response ratio (answered acct requests, lower level) | below 80 % | below 50 % |
 
-- `Lower levels for the uptime`: Default WARN below 10 minutes, which marks a
-  recent restart.
-- `State when the status server uses the default secret`: Default WARN.
+A single event in a one-minute check interval is 0.017/s and stays below the
+rate levels. The two ratios use rates averaged over 10 minutes and apply only
+from 0.3 auth requests or 0.2 acct requests per second; below that they are
+shown without levels. Both are metrics in the graph
+**FreeRADIUS response ratios**. The rates of requests, accepts and rejects
+depend on the installation and have no default levels.
+
+The rule **FreeRADIUS** under **Setup > Services > Service monitoring rules**
+changes any of these levels, turns one off with "No levels", and sets upper
+and lower levels on every other counter, for example an upper level on
+authentication rejects per second. The uptime, busy threads and the state for
+the default secret are in its **Server** group.
 
 In its **Response ratios** group the same rule sets:
 

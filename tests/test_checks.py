@@ -76,13 +76,8 @@ def test_check_plugin_registration():
     assert check.service_name == "FreeRADIUS"
     assert check.sections == ["oposs_freeradius"]
     assert check.check_ruleset_name == "oposs_freeradius"
-    assert check.check_default_parameters == {
-        "ratio_average_minutes": 10,
-        "auth_reject_ratio_upper": ("fixed", (90.0, 97.0)),
-        "auth_reject_ratio_min_rate": 0.3,
-        "acct_response_ratio_lower": ("fixed", (80.0, 50.0)),
-        "acct_response_ratio_min_rate": 0.2,
-    }
+    assert check.check_default_parameters == plugin.DEFAULT_PARAMETERS
+    assert set(plugin.DEFAULT_RATIO_PARAMETERS) <= set(check.check_default_parameters)
 
 
 def test_error_is_crit_and_nothing_else():
@@ -632,3 +627,85 @@ def test_ratios_need_their_counters():
     output = run(auth_only(requests=600, rejects=600), store=store, at=1060.0)
     assert AUTH_REJECT not in metrics_of(output)
     assert worst(output) is State.OK
+
+
+# --- default levels ----------------------------------------------------------
+
+
+def test_default_levels_cover_only_error_counters():
+    keys = set(counters.DEFAULT_LEVELS)
+    assert "auth_dropped_upper" in keys
+    assert "acct_dropped_upper" in keys
+    assert "proxy_auth_malformed_upper" in keys
+    assert "queue_len_auth_upper" in keys
+    assert "queue_use_percentage_upper" in keys
+    for traffic in ("auth_requests_upper", "auth_rejects_upper", "acct_requests_upper",
+                    "queue_len_detail_upper", "queue_pps_in_upper"):
+        assert traffic not in keys
+    every_key = {counters.param_key(g, c, d)
+                 for g in counters.GROUPS for c in g.counters for d in ("upper", "lower")}
+    assert keys <= every_key
+
+
+def _two_samples(changes, interval=60):
+    """Run the check on two samples `interval` seconds apart; `changes` grow."""
+    first = dict(recorded_attributes())
+    second = dict(first)
+    for name, increase in changes.items():
+        second[name] = first[name] + increase
+    store = {}
+    run(ok_section(first), store=store, at=START + 3600)
+    return run(ok_section(second), store=store, at=START + 3600 + interval)
+
+
+def test_one_dropped_request_per_minute_is_ok():
+    output = _two_samples({"FreeRADIUS-Total-Acct-Dropped-Requests": 1})
+    assert all(r.state is State.OK for r in results_of(output))
+
+
+def test_steady_drops_warn_and_crit():
+    warn = _two_samples({"FreeRADIUS-Total-Auth-Dropped-Requests": 12})   # 0.2/s
+    assert State.WARN in {r.state for r in results_of(warn)}
+    crit = _two_samples({"FreeRADIUS-Total-Auth-Dropped-Requests": 120})  # 2/s
+    crit_results = [r for r in results_of(crit) if r.state is State.CRIT]
+    assert len(crit_results) == 1
+    assert crit_results[0].summary.startswith("Auth dropped: 2.00/s")
+
+
+def test_high_reject_rate_has_no_default_level():
+    output = _two_samples({"FreeRADIUS-Total-Access-Requests": 6000,
+                           "FreeRADIUS-Total-Access-Rejects": 6000})
+    assert all(r.state is State.OK for r in results_of(output))
+
+
+def test_default_level_can_be_turned_off():
+    first = dict(recorded_attributes())
+    second = dict(first, **{"FreeRADIUS-Total-Auth-Dropped-Requests":
+                            first["FreeRADIUS-Total-Auth-Dropped-Requests"] + 120})
+    params = {"auth_dropped_upper": ("no_levels", None)}
+    store = {}
+    run(ok_section(first), params=params, store=store, at=START + 3600)
+    output = run(ok_section(second), params=params, store=store, at=START + 3660)
+    assert all(r.state is State.OK for r in results_of(output))
+
+
+def test_queue_backlog_warns():
+    attributes = dict(recorded_attributes(), **{"FreeRADIUS-Queue-Len-Auth": 150})
+    output = run(ok_section(attributes))
+    warn = [r for r in results_of(output) if r.state is State.WARN]
+    assert [r.summary.split(" (")[0] for r in warn] == ["Queue auth length: 150"]
+
+
+def _threads(active, maximum):
+    return dict(recorded_attributes(), **{"FreeRADIUS-Stats-Threads-Active": active,
+                                          "FreeRADIUS-Stats-Threads-Total": maximum,
+                                          "FreeRADIUS-Stats-Threads-Max": maximum})
+
+
+def test_busy_threads_levels():
+    assert all(r.state is State.OK for r in results_of(run(ok_section(_threads(8, 32)))))
+    warn = run(ok_section(_threads(28, 32)))
+    assert [r.summary.split(" (")[0] for r in results_of(warn) if r.state is State.WARN] == [
+        "Threads busy: 87.50%"]
+    crit = run(ok_section(_threads(32, 32)))
+    assert State.CRIT in {r.state for r in results_of(crit)}

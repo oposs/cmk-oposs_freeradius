@@ -34,6 +34,7 @@ from cmk.agent_based.v2 import (
     render,
 )
 from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+    DEFAULT_LEVELS,
     GROUPS,
     LENGTH,
     PERCENT,
@@ -128,6 +129,8 @@ def discover_oposs_freeradius(section: Section) -> DiscoveryResult:
 
 # A server that started less than 10 minutes ago is WARN: it was restarted.
 DEFAULT_UPTIME_LOWER = ("fixed", (600.0, 0.0))
+# All worker threads busy means new requests wait in the queue.
+DEFAULT_THREADS_BUSY_UPPER = ("fixed", (80.0, 95.0))
 
 
 def _render_start(timestamp: float) -> str:
@@ -147,7 +150,7 @@ def _check_server(
         yield Result(state=State.OK, summary=f"running since {_render_start(start)}")
         yield from check_levels(
             uptime,
-            levels_lower=params.get("uptime_lower", DEFAULT_UPTIME_LOWER),
+            levels_lower=params.get("uptime_lower"),
             metric_name="oposs_freeradius_uptime",
             label="Uptime",
             render_func=render.timespan,
@@ -167,6 +170,17 @@ def _check_server(
         yield Result(
             state=State.OK,
             summary="threads " + " / ".join(f"{int(value)} {label}" for label, value in threads),
+        )
+    active = attributes.get(THREADS[0][1])
+    maximum = attributes.get(THREADS[2][1])
+    # radiusd -X runs single-threaded and reports 0 for all thread counts.
+    if active is not None and maximum:
+        yield from check_levels(
+            100.0 * active / maximum,
+            levels_upper=params.get("threads_busy_upper"),
+            label="Threads busy",
+            render_func=render.percent,
+            notice_only=True,
         )
 
 
@@ -265,13 +279,16 @@ def check_freeradius(
     now: float,
 ) -> CheckResult:
     """The testable core of the check; time and value store come from outside."""
+    # Checkmk merges the defaults into the rule already; tests call this
+    # directly with only the parameters they set.
+    params = {**DEFAULT_PARAMETERS, **params}
     if section.error is not None:
         yield Result(state=State.CRIT, summary=section.error)
         return
     yield from _check_server(params, section.attributes, now)
     if section.default_secret:
         yield Result(
-            state=State(params.get("default_secret_state", State.WARN.value)),
+            state=State(params.get("default_secret_state")),
             summary="status server uses the default secret",
         )
 
@@ -328,6 +345,14 @@ DEFAULT_RATIO_PARAMETERS: Mapping[str, Any] = {
     "auth_reject_ratio_min_rate": 0.3,
     "acct_response_ratio_lower": ("fixed", (80.0, 50.0)),
     "acct_response_ratio_min_rate": 0.2,
+}
+
+DEFAULT_PARAMETERS: Mapping[str, Any] = {
+    **DEFAULT_LEVELS,
+    "uptime_lower": DEFAULT_UPTIME_LOWER,
+    "threads_busy_upper": DEFAULT_THREADS_BUSY_UPPER,
+    "default_secret_state": State.WARN.value,
+    **DEFAULT_RATIO_PARAMETERS,
 }
 
 
@@ -396,5 +421,5 @@ check_plugin_oposs_freeradius = CheckPlugin(
     discovery_function=discover_oposs_freeradius,
     check_function=check_oposs_freeradius,
     check_ruleset_name="oposs_freeradius",
-    check_default_parameters=dict(DEFAULT_RATIO_PARAMETERS),
+    check_default_parameters=dict(DEFAULT_PARAMETERS),
 )

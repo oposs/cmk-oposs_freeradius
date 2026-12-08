@@ -32,7 +32,7 @@ def test_ruleset_keys_cover_every_counter():
     elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
     expected = {counters.param_key(g, c, d)
                 for g in counters.GROUPS for c in g.counters for d in ("upper", "lower")}
-    expected |= {"uptime_lower", "default_secret_state"}
+    expected |= {"uptime_lower", "threads_busy_upper", "default_secret_state"}
     expected |= set(plugin.DEFAULT_RATIO_PARAMETERS)
     assert set(elements) == expected
     assert not any(e.required for e in elements.values())
@@ -66,7 +66,7 @@ def test_ruleset_server_forms():
 def test_ruleset_ratio_forms_match_check_defaults():
     elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
     defaults = plugin.check_plugin_oposs_freeradius.check_default_parameters
-    assert defaults == plugin.DEFAULT_RATIO_PARAMETERS
+    assert plugin.DEFAULT_RATIO_PARAMETERS.items() <= defaults.items()
     for key, direction in (("auth_reject_ratio_upper", LevelDirection.UPPER),
                            ("acct_response_ratio_lower", LevelDirection.LOWER)):
         form = elements[key].parameter_form
@@ -152,3 +152,11 @@ def test_graph_and_perfometer_names_do_not_shadow_metrics():
     others = {g.name for g in defined("graph_", graphs.Graph).values()}
     others |= {p.name for p in defined("perfometer_", perfometers.Perfometer).values()}
     assert not others & check_metric_names()
+
+
+def test_ruleset_prefill_matches_default_levels():
+    elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
+    for key, (_kind, levels) in counters.DEFAULT_LEVELS.items():
+        assert elements[key].parameter_form.prefill_fixed_levels.value == levels
+    busy = elements["threads_busy_upper"].parameter_form
+    assert busy.prefill_fixed_levels.value == plugin.DEFAULT_THREADS_BUSY_UPPER[1]

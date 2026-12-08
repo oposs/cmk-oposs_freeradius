@@ -112,3 +112,39 @@ def metric_name(group: Group, counter: Counter) -> str:
 def param_key(group: Group, counter: Counter, direction: str) -> str:
     """Key of a level parameter; `direction` is "upper" or "lower"."""
     return f"{group.name}_{counter.key}_{direction}"
+
+
+def _upper(warn, crit):
+    return ("fixed", (warn, crit))
+
+
+def _default_levels() -> dict[str, tuple[str, tuple[float, float]]]:
+    """Upper levels that hold on any FreeRADIUS, whatever its traffic.
+
+    Only counters that report trouble get levels: traffic rates such as
+    requests or rejects depend on the installation and stay informational.
+    Rates are per second over the check interval, so a single dropped or
+    malformed packet in a one-minute interval (0.017/s) stays below them;
+    a steady stream of them does not.
+    """
+    error_levels = {
+        "dropped": _upper(0.1, 1.0),        # server overloaded or a module hangs
+        "malformed": _upper(0.1, 1.0),      # broken client or wrong secret on a NAS
+        "unknown_types": _upper(0.1, 1.0),
+        "conflicts": _upper(0.1, 1.0),
+        "duplicate": _upper(1.0, 5.0),      # NAS retransmits: replies come too late
+        "invalid": _upper(1.0, 10.0),       # packets from unknown clients
+    }
+    levels: dict[str, tuple[str, tuple[float, float]]] = {}
+    for group in GROUPS:
+        for counter in group.counters:
+            if group.rate and counter.key in error_levels:
+                levels[param_key(group, counter, "upper")] = error_levels[counter.key]
+    # A queue that does not drain means requests wait for a worker thread.
+    for key in ("len_internal", "len_proxy", "len_auth", "len_acct"):
+        levels[f"queue_{key}_upper"] = _upper(100, 1000)
+    levels["queue_use_percentage_upper"] = _upper(50.0, 80.0)
+    return levels
+
+
+DEFAULT_LEVELS = _default_levels()

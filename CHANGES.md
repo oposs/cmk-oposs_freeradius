@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `FreeRADIUS` service turns WARN when more than 90 % of the authentication responses are Access-Rejects and CRIT above 97 %, averaged over 10 minutes. The levels apply from 0.3 auth requests per second; the rule **FreeRADIUS** changes them or turns them off.
 - The `FreeRADIUS` service turns WARN when fewer than 80 % of the accounting requests get a response and CRIT below 50 %, averaged over 10 minutes. The levels apply from 0.2 acct requests per second; the rule **FreeRADIUS** changes them or turns them off.
 - Both ratios are metrics, drawn in the graph **FreeRADIUS response ratios**.
+- The `FreeRADIUS` service goes WARN or CRIT on its own when requests are dropped, duplicated, malformed or invalid, on unknown packet types and conflicts, when a queue backs up and when most worker threads are busy. The README lists the default levels; the rule **FreeRADIUS** changes or turns them off.
 
 ### Changed
 

@@ -21,8 +21,11 @@ description:
  counter: the remaining authentication and accounting counters, the proxy
  authentication and proxy accounting counters, the queue lengths, the queue
  packet rates and the queue use. Counters that grow are shown as rates per
- second. Counters are informational unless levels are set with the rule
- "FreeRADIUS".
+ second. Dropped, duplicate, malformed and invalid requests, unknown packet
+ types, conflicts, queue lengths, queue use and busy threads have default
+ upper levels; traffic counters such as requests, accepts and rejects have
+ none. The rule "FreeRADIUS" changes or turns off the defaults and sets
+ levels on any counter.
 
  The service is CRIT when the agent plugin reports an error, for example
  "no reply from 127.0.0.1:18121 (status server not running or secret wrong)".
