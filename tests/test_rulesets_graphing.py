@@ -32,7 +32,8 @@ def test_ruleset_keys_cover_every_counter():
     elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
     expected = {counters.param_key(g, c, d)
                 for g in counters.GROUPS for c in g.counters for d in ("upper", "lower")}
-    expected |= {"uptime_lower", "default_secret_state"}
+    expected |= {"uptime_lower", "threads_busy_upper", "default_secret_state"}
+    expected |= set(plugin.DEFAULT_RATIO_PARAMETERS)
     assert set(elements) == expected
     assert not any(e.required for e in elements.values())
 
@@ -62,6 +63,26 @@ def test_ruleset_server_forms():
     assert state.prefill.value == ServiceState.WARN
 
 
+def test_ruleset_ratio_forms_match_check_defaults():
+    elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
+    defaults = plugin.check_plugin_oposs_freeradius.check_default_parameters
+    assert plugin.DEFAULT_RATIO_PARAMETERS.items() <= defaults.items()
+    for key, direction in (("auth_reject_ratio_upper", LevelDirection.UPPER),
+                           ("acct_response_ratio_lower", LevelDirection.LOWER)):
+        form = elements[key].parameter_form
+        assert isinstance(form, SimpleLevels)
+        assert form.level_direction is direction
+        assert form.form_spec_template.unit_symbol == "%"
+        assert ("fixed", form.prefill_fixed_levels.value) == defaults[key]
+    for key in ("auth_reject_ratio_min_rate", "acct_response_ratio_min_rate"):
+        form = elements[key].parameter_form
+        assert isinstance(form, Float)
+        assert form.prefill.value == defaults[key]
+    horizon = elements["ratio_average_minutes"].parameter_form
+    assert isinstance(horizon, Integer)
+    assert horizon.prefill.value == defaults["ratio_average_minutes"]
+
+
 # --- graphing ---------------------------------------------------------------
 
 from cmk.graphing.v1 import graphs, metrics, perfometers
@@ -75,7 +96,7 @@ def defined(prefix, kind):
 
 def check_metric_names():
     return {counters.metric_name(g, c) for g in counters.GROUPS for c in g.counters} | {
-        "oposs_freeradius_uptime"}
+        "oposs_freeradius_uptime"} | {r.name for r in plugin.RATIOS}
 
 
 def test_every_check_metric_is_defined():
@@ -104,7 +125,8 @@ def test_graph_metrics_exist():
         f"oposs_freeradius_{group}_{kind}"
         for group in ("auth", "acct", "proxy_auth", "proxy_acct")
         for kind in ("traffic", "errors")} | {
-        "oposs_freeradius_queue_length", "oposs_freeradius_queue_pps"}
+        "oposs_freeradius_queue_length", "oposs_freeradius_queue_pps",
+        "oposs_freeradius_response_ratios"}
     for graph in graph_list:
         lines = list(graph.compound_lines) + list(graph.simple_lines)
         assert lines
@@ -130,3 +152,11 @@ def test_graph_and_perfometer_names_do_not_shadow_metrics():
     others = {g.name for g in defined("graph_", graphs.Graph).values()}
     others |= {p.name for p in defined("perfometer_", perfometers.Perfometer).values()}
     assert not others & check_metric_names()
+
+
+def test_ruleset_prefill_matches_default_levels():
+    elements = rulesets.rule_spec_oposs_freeradius.parameter_form().elements
+    for key, (_kind, levels) in counters.DEFAULT_LEVELS.items():
+        assert elements[key].parameter_form.prefill_fixed_levels.value == levels
+    busy = elements["threads_busy_upper"].parameter_form
+    assert busy.prefill_fixed_levels.value == plugin.DEFAULT_THREADS_BUSY_UPPER[1]

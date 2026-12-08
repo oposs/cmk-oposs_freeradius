@@ -7,7 +7,7 @@ them up by their module-level names (metric_*, graph_*, perfometer_*).
 
 
 from cmk.graphing.v1 import Title
-from cmk.graphing.v1.graphs import Graph
+from cmk.graphing.v1.graphs import Graph, MinimalRange
 from cmk.graphing.v1.metrics import Color, DecimalNotation, Metric, TimeNotation, Unit
 from cmk.graphing.v1.perfometers import Closed, FocusRange, Open, Perfometer
 from cmk_addons.plugins.oposs_freeradius.lib.counters import (
@@ -82,6 +82,28 @@ metric_oposs_freeradius_uptime = Metric(
     title=Title("FreeRADIUS uptime"),
     unit=Unit(TimeNotation()),
     color=Color.DARK_GREEN,
+)
+
+metric_oposs_freeradius_auth_reject_ratio = Metric(
+    name="oposs_freeradius_auth_reject_ratio",
+    title=Title("Authentication reject ratio"),
+    unit=_UNITS[PERCENT],
+    color=Color.ORANGE,
+)
+
+metric_oposs_freeradius_acct_response_ratio = Metric(
+    name="oposs_freeradius_acct_response_ratio",
+    title=Title("Accounting response ratio"),
+    unit=_UNITS[PERCENT],
+    color=Color.GREEN,
+)
+
+graph_oposs_freeradius_response_ratios = Graph(
+    name="oposs_freeradius_response_ratios",
+    title=Title("FreeRADIUS response ratios"),
+    simple_lines=["oposs_freeradius_auth_reject_ratio", "oposs_freeradius_acct_response_ratio"],
+    minimal_range=MinimalRange(0, 100),
+    optional=["oposs_freeradius_auth_reject_ratio", "oposs_freeradius_acct_response_ratio"],
 )
 
 for _group in GROUPS:

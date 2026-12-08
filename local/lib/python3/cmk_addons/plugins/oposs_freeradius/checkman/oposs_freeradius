@@ -21,8 +21,11 @@ description:
  counter: the remaining authentication and accounting counters, the proxy
  authentication and proxy accounting counters, the queue lengths, the queue
  packet rates and the queue use. Counters that grow are shown as rates per
- second. Counters are informational unless levels are set with the rule
- "FreeRADIUS".
+ second. Dropped, duplicate, malformed and invalid requests, unknown packet
+ types, conflicts, queue lengths, queue use and busy threads have default
+ upper levels; traffic counters such as requests, accepts and rejects have
+ none. The rule "FreeRADIUS" changes or turns off the defaults and sets
+ levels on any counter.
 
  The service is CRIT when the agent plugin reports an error, for example
  "no reply from 127.0.0.1:18121 (status server not running or secret wrong)".
@@ -31,7 +34,16 @@ description:
  start from zero and the rates are skipped once. The service is WARN while
  the uptime is below 10 minutes, and WARN when the status server accepts
  "adminsecret", the FreeRADIUS example secret. The rule "FreeRADIUS" changes
- both. On the first check run after
+ both.
+
+ Two ratios have levels by default. The auth reject ratio (auth rejects per
+ auth response) is WARN above 90 % and CRIT above 97 %, as long as the
+ averaged auth request rate is at least 0.3/s. The acct response ratio (acct
+ responses per acct request) is WARN below 80 % and CRIT below 50 %, as long
+ as the averaged acct request rate is at least 0.2/s. Both use rates averaged
+ over 10 minutes. The rule "FreeRADIUS" changes or turns off these levels.
+
+ On the first check run after
  discovery no rate exists yet and the service is OK with "Collecting data".
 
 discovery:

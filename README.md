@@ -21,6 +21,7 @@ RADIUS itself and needs only the Python 3 standard library.
   FreeRADIUS proxies to other servers.
 - Queue: queue lengths (internal, proxy, auth, acct, detail), packets in and
   out per second, queue use in percent.
+- Auth reject ratio and acct response ratio with levels active by default.
 - Optional upper and lower levels for every counter.
 - Metrics, graphs and a perfometer.
 - Agent bakery rule that deploys the plugin and writes its configuration,
@@ -143,18 +144,66 @@ Run a service discovery on the host and accept the `FreeRADIUS` service.
 
 ### Levels
 
-All counters are informational by default. The rule **FreeRADIUS** under
-**Setup > Services > Service monitoring rules** sets upper and lower levels
-for any counter, for example an upper level on authentication rejects per
-second. Levels on authentication, accounting and proxy counters are rates per
-second; levels on queue lengths, queue packets per second and queue use apply
-to the current value.
+The service has default levels on the counters that report trouble. Levels
+on authentication, accounting and proxy counters are rates per second over
+the check interval; levels on queues apply to the current value.
 
-In its **Server** group the same rule sets:
+| Counter | WARN at | CRIT at |
+|---|---|---|
+| Dropped requests (auth, acct, proxy) | 0.1/s | 1/s |
+| Malformed requests | 0.1/s | 1/s |
+| Unknown packet types | 0.1/s | 1/s |
+| Conflicts (auth, acct) | 0.1/s | 1/s |
+| Duplicate requests | 1/s | 5/s |
+| Invalid requests (unknown clients) | 1/s | 10/s |
+| Queue length (internal, proxy, auth, acct) | 100 | 1000 |
+| Queue use | 50 % | 80 % |
+| Busy threads (active of max) | 80 % | 95 % |
+| Uptime (lower level) | below 10 minutes | |
+| Default secret `adminsecret` in use | WARN | |
+| Auth reject ratio (rejects of auth responses) | 90 % | 97 % |
+| Acct response ratio (answered acct requests, lower level) | below 80 % | below 50 % |
 
-- `Lower levels for the uptime`: Default WARN below 10 minutes, which marks a
-  recent restart.
-- `State when the status server uses the default secret`: Default WARN.
+A single event in a one-minute check interval is 0.017/s and stays below the
+rate levels. The two ratios use rates averaged over 10 minutes and apply only
+from 0.3 auth requests or 0.2 acct requests per second; below that they are
+shown without levels. Both are metrics in the graph
+**FreeRADIUS response ratios**. The rates of requests, accepts and rejects
+depend on the installation and have no default levels.
+
+The rule **FreeRADIUS** under **Setup > Services > Service monitoring rules**
+changes any of these levels, turns one off with "No levels", and sets upper
+and lower levels on every other counter, for example an upper level on
+authentication rejects per second. The uptime, busy threads and the state for
+the default secret are in its **Server** group.
+
+In its **Response ratios** group the same rule sets:
+
+- `ratio_average_minutes` (Averaging horizon of the response ratios):
+  Default 10 minutes.
+- `auth_reject_ratio_upper` (Upper levels for the auth reject ratio): Default
+  WARN at 90 %, CRIT at 97 %.
+- `auth_reject_ratio_min_rate` (Minimum auth request rate for the reject
+  ratio levels): Default 0.3/s.
+- `acct_response_ratio_lower` (Lower levels for the acct response ratio):
+  Default WARN below 80 %, CRIT below 50 %.
+- `acct_response_ratio_min_rate` (Minimum acct request rate for the response
+  ratio levels): Default 0.2/s.
+
+Set a level to **No levels** to turn it off.
+
+The auth reject ratio is auth rejects divided by auth responses. Dropped and
+duplicate requests get no response and do not lower it. The acct response
+ratio is acct responses divided by acct requests. The check averages each
+rate exponentially before it divides them: the values of the horizon carry
+half the weight, so a minute with little traffic counts less than a busy one.
+Below the minimum request rate, also averaged, a ratio is shown without
+levels.
+
+From a reject ratio of 74 % a complete database outage reaches WARN after
+about 14 minutes and CRIT after about 32 minutes. The acct response ratio
+falls from 100 % and reaches WARN after about 4 minutes and CRIT after about
+11 minutes. A shorter horizon alarms sooner.
 
 ## Service output
 
@@ -162,8 +211,9 @@ The summary of the `FreeRADIUS` service shows the start time of the server
 in the local time of the site (`running since Dec 5 2026 06:45:46 CET`), the
 thread counts and the rates of authentication requests, accepts and rejects
 and of accounting requests. The details list the uptime, the last reload and
-every other counter. A counter that breaches its levels also appears in the
-summary, and so does the uptime while it is below its lower levels.
+every other counter and the two response ratios. A counter or ratio that
+breaches its levels also appears in the summary, and so does the uptime
+while it is below its lower levels.
 
 When the agent plugin reaches the status server with `adminsecret`, the
 example secret of FreeRADIUS, the service shows
@@ -183,6 +233,7 @@ Every counter is a metric, and the uptime is one as well. Graphs:
   and proxy accounting.
 - Queue lengths.
 - Queue packets per second.
+- Response ratios: auth reject ratio and acct response ratio in percent.
 
 The perfometer shows authentication requests per second.
 
