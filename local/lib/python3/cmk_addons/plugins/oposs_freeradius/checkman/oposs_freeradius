@@ -31,7 +31,16 @@ description:
  start from zero and the rates are skipped once. The service is WARN while
  the uptime is below 10 minutes, and WARN when the status server accepts
  "adminsecret", the FreeRADIUS example secret. The rule "FreeRADIUS" changes
- both. On the first check run after
+ both.
+
+ Two ratios have levels by default. The auth reject ratio (auth rejects per
+ auth response) is WARN above 90 % and CRIT above 97 %, as long as the
+ averaged auth request rate is at least 0.3/s. The acct response ratio (acct
+ responses per acct request) is WARN below 80 % and CRIT below 50 %, as long
+ as the averaged acct request rate is at least 0.2/s. Both use rates averaged
+ over 10 minutes. The rule "FreeRADIUS" changes or turns off these levels.
+
+ On the first check run after
  discovery no rate exists yet and the service is OK with "Collecting data".
 
 discovery:

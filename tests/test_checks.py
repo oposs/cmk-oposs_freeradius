@@ -76,7 +76,13 @@ def test_check_plugin_registration():
     assert check.service_name == "FreeRADIUS"
     assert check.sections == ["oposs_freeradius"]
     assert check.check_ruleset_name == "oposs_freeradius"
-    assert check.check_default_parameters == {}
+    assert check.check_default_parameters == {
+        "ratio_average_minutes": 10,
+        "auth_reject_ratio_upper": ("fixed", (90.0, 97.0)),
+        "auth_reject_ratio_min_rate": 0.3,
+        "acct_response_ratio_lower": ("fixed", (80.0, 50.0)),
+        "acct_response_ratio_min_rate": 0.2,
+    }
 
 
 def test_error_is_crit_and_nothing_else():
@@ -403,3 +409,226 @@ def test_parse_default_secret_flag():
     section = plugin.parse_oposs_freeradius(payload_table(
         {"version": 1, "attributes": {}, "default_secret": "yes"}))
     assert section.default_secret is None
+
+
+# --- response ratios --------------------------------------------------------
+
+AUTH_REJECT = "oposs_freeradius_auth_reject_ratio"
+ACCT_RESPONSE = "oposs_freeradius_acct_response_ratio"
+
+
+class Traffic:
+    """Counters of a server that is sampled once a minute.
+
+    Each minute adds `auth` auth requests (all answered, `reject` of them
+    rejected) and `acct` acct requests (`answered` of them answered).
+    """
+
+    def __init__(self):
+        self.store = {}
+        self.at = 1_000_000.0
+        self.counters = dict.fromkeys(
+            ("auth_requests", "auth_responses", "auth_rejects", "auth_accepts",
+             "acct_requests", "acct_responses"), 0)
+
+    def section(self):
+        c = self.counters
+        return plugin.Section(attributes={
+            "FreeRADIUS-Total-Access-Requests": c["auth_requests"],
+            "FreeRADIUS-Total-Auth-Responses": c["auth_responses"],
+            "FreeRADIUS-Total-Access-Rejects": c["auth_rejects"],
+            "FreeRADIUS-Total-Access-Accepts": c["auth_accepts"],
+            "FreeRADIUS-Total-Accounting-Requests": c["acct_requests"],
+            "FreeRADIUS-Total-Accounting-Responses": c["acct_responses"],
+        }, error=None, time=self.at)
+
+    def minutes(self, count, auth, reject, acct, answered, params=None):
+        output = run(self.section(), params=params, store=self.store, at=self.at)
+        for _ in range(count):
+            self.at += 60.0
+            c = self.counters
+            c["auth_requests"] += round(auth * 60)
+            c["auth_responses"] += round(auth * 60)
+            c["auth_rejects"] += round(auth * 60 * reject)
+            c["auth_accepts"] += round(auth * 60) - round(auth * 60 * reject)
+            c["acct_requests"] += round(acct * 60)
+            c["acct_responses"] += round(acct * 60 * answered)
+            output = run(self.section(), params=params, store=self.store, at=self.at)
+        return output
+
+
+def ratio_results(output, label):
+    return [r for r in results_of(output) if label in (r.summary or r.details)]
+
+
+def worst(output):
+    return State.worst(*(r.state for r in results_of(output)))
+
+
+def normal(traffic, count=30, params=None):
+    # Normal operation of a production installation: 74 % of the auth
+    # responses are rejects (one of two redundant requests is rejected on
+    # purpose), accounting is answered.
+    return traffic.minutes(count, auth=2.0, reject=0.74, acct=1.0, answered=1.0,
+                           params=params)
+
+
+def outage(traffic, count, params=None):
+    # The database outage of 2026-12-08: every auth request is rejected and
+    # accounting is not answered.
+    return traffic.minutes(count, auth=2.0, reject=1.0, acct=1.0, answered=0.0,
+                           params=params)
+
+
+def test_ratios_normal_operation_ok():
+    output = normal(Traffic())
+    assert worst(output) is State.OK
+    metrics = metrics_of(output)
+    assert metrics[AUTH_REJECT] == pytest.approx(74.0, abs=0.5)
+    assert metrics[ACCT_RESPONSE] == pytest.approx(100.0)
+    # Within levels the ratios stay out of the summary.
+    assert not any("ratio" in r.summary for r in results_of(output) if r.summary)
+    assert ratio_results(output, "Auth reject ratio (10 min average)")
+    assert ratio_results(output, "Acct response ratio (10 min average)")
+
+
+def test_ratio_metrics_carry_levels():
+    output = normal(Traffic())
+    metrics = {m.name: m for m in output if isinstance(m, Metric)}
+    assert metrics[AUTH_REJECT].levels == (90.0, 97.0)
+    # Lower levels are not attached to metrics by check_levels.
+    assert metrics[ACCT_RESPONSE].value == pytest.approx(100.0)
+
+
+def test_ratios_outage_crit_after_averaging():
+    traffic = Traffic()
+    normal(traffic)
+    # One minute of outage does not alarm yet.
+    output = outage(traffic, 1)
+    assert worst(output) is State.OK
+    output = outage(traffic, 60)
+    metrics = metrics_of(output)
+    assert metrics[AUTH_REJECT] > 97.0
+    assert metrics[ACCT_RESPONSE] < 50.0
+    crit = [r for r in results_of(output) if r.state is State.CRIT]
+    assert [r.summary.split(":")[0] for r in crit] == [
+        "Auth reject ratio (10 min average)", "Acct response ratio (10 min average)"]
+
+
+def test_ratios_outage_escalate_over_time():
+    traffic = Traffic()
+    normal(traffic)
+    states = []
+    for _ in range(40):
+        output = outage(traffic, 1)
+        states.append((ratio_results(output, "Auth reject ratio")[0].state,
+                       ratio_results(output, "Acct response ratio")[0].state))
+    auth = [a for a, _ in states]
+    acct = [b for _, b in states]
+    # Accounting drops from 100 % and is CRIT after about 10 minutes; the reject
+    # ratio starts from 74 % and needs longer to pass 90 % and 97 %.
+    assert acct[:3] == [State.OK] * 3
+    assert State.CRIT in acct[8:12]
+    assert auth[:10] == [State.OK] * 10
+    assert State.WARN in auth
+    assert auth[-1] is State.CRIT
+    # Levels escalate and never fall back while the outage lasts.
+    order = {State.OK: 0, State.WARN: 1, State.CRIT: 2}
+    assert [order[s] for s in auth] == sorted(order[s] for s in auth)
+    assert [order[s] for s in acct] == sorted(order[s] for s in acct)
+
+
+def test_ratios_recover_after_outage():
+    traffic = Traffic()
+    normal(traffic)
+    outage(traffic, 60)
+    output = normal(traffic, 60)
+    assert worst(output) is State.OK
+
+
+def test_ratios_low_traffic_not_evaluated():
+    traffic = Traffic()
+    output = traffic.minutes(30, auth=0.2, reject=1.0, acct=0.1, answered=0.0)
+    assert worst(output) is State.OK
+    metrics = metrics_of(output)
+    assert metrics[AUTH_REJECT] == pytest.approx(100.0)
+    assert metrics[ACCT_RESPONSE] == pytest.approx(0.0)
+    details = [r.details for r in results_of(output)]
+    assert "Auth reject ratio not evaluated: auth requests 0.20/s below 0.30/s" in details
+    assert "Acct response ratio not evaluated: acct requests 0.10/s below 0.20/s" in details
+
+
+def test_ratios_minimum_rate_from_rule():
+    params = {"auth_reject_ratio_min_rate": 0.1, "acct_response_ratio_min_rate": 0.05}
+    traffic = Traffic()
+    output = traffic.minutes(30, auth=0.2, reject=1.0, acct=0.1, answered=0.0, params=params)
+    assert worst(output) is State.CRIT
+
+
+def test_ratios_levels_disabled():
+    params = {"auth_reject_ratio_upper": ("no_levels", None),
+              "acct_response_ratio_lower": ("no_levels", None)}
+    traffic = Traffic()
+    normal(traffic, params=params)
+    output = outage(traffic, 60, params=params)
+    assert worst(output) is State.OK
+    metrics = metrics_of(output)
+    assert metrics[AUTH_REJECT] > 97.0
+    assert metrics[ACCT_RESPONSE] < 50.0
+
+
+def test_ratios_levels_from_rule():
+    params = {"auth_reject_ratio_upper": ("fixed", (70.0, 80.0)),
+              "acct_response_ratio_lower": ("fixed", (101.0, 0.0))}
+    output = normal(Traffic(), params=params)
+    states = {r.summary.split(":")[0]: r.state for r in results_of(output) if r.summary}
+    assert states["Auth reject ratio (10 min average)"] is State.WARN
+    assert states["Acct response ratio (10 min average)"] is State.WARN
+
+
+def test_ratios_shorter_horizon_alarms_sooner():
+    params = {"ratio_average_minutes": 2}
+    traffic = Traffic()
+    normal(traffic, params=params)
+    output = outage(traffic, 10, params=params)
+    crit = [r for r in results_of(output) if r.state is State.CRIT]
+    assert [r.summary.split(":")[0] for r in crit] == [
+        "Auth reject ratio (2 min average)", "Acct response ratio (2 min average)"]
+
+
+def test_ratios_first_run_and_counter_reset():
+    traffic = Traffic()
+    output = traffic.minutes(0, auth=2.0, reject=1.0, acct=1.0, answered=0.0)
+    assert AUTH_REJECT not in metrics_of(output)
+    assert ACCT_RESPONSE not in metrics_of(output)
+    assert worst(output) is State.OK
+    normal(traffic)
+    # FreeRADIUS restarts: all counters start from zero.
+    traffic.counters = dict.fromkeys(traffic.counters, 0)
+    traffic.at += 60.0
+    output = run(traffic.section(), store=traffic.store, at=traffic.at)
+    assert AUTH_REJECT not in metrics_of(output)
+    assert worst(output) is State.OK
+    output = normal(traffic, 1)
+    assert metrics_of(output)[AUTH_REJECT] == pytest.approx(74.0, abs=0.5)
+    assert worst(output) is State.OK
+
+
+def test_ratios_cached_output_counts_once():
+    traffic = Traffic()
+    normal(traffic)
+    outage(traffic, 1)
+    before = dict(traffic.store)
+    # The same sample checked again (asynchronous agent plugin) changes nothing.
+    output = run(traffic.section(), store=traffic.store, at=traffic.at + 30)
+    assert traffic.store == before
+    assert worst(output) is State.OK
+
+
+def test_ratios_need_their_counters():
+    # Without the response counters (older output) there is no ratio and no error.
+    store = {}
+    run(auth_only(requests=0, rejects=0), store=store, at=1000.0)
+    output = run(auth_only(requests=600, rejects=600), store=store, at=1060.0)
+    assert AUTH_REJECT not in metrics_of(output)
+    assert worst(output) is State.OK

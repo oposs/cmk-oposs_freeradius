@@ -28,6 +28,7 @@ from cmk.agent_based.v2 import (
     State,
     StringTable,
     check_levels,
+    get_average,
     get_rate,
     get_value_store,
     render,
@@ -219,8 +220,12 @@ def _check_group(
     value_store: MutableMapping[str, Any],
     now: float,
     sample_time: float | None = None,
+    rates: dict[str, float] | None = None,
 ) -> tuple[list[Any], int, int]:
-    """Results of one group, the number of rate counters seen and of rates computed."""
+    """Results of one group, the number of rate counters seen and of rates computed.
+
+    Computed rates are also stored in `rates` by metric name.
+    """
     output: list[Any] = []
     seen = computed = 0
     for counter in group.counters:
@@ -235,6 +240,8 @@ def _check_group(
                 continue
             value = rate
             computed += 1
+            if rates is not None:
+                rates[name] = rate
             render_func = _render_rate
         else:
             value = float(raw)
@@ -269,14 +276,113 @@ def check_freeradius(
         )
 
     seen = computed = 0
+    rates: dict[str, float] = {}
     for group in GROUPS:
         output, group_seen, group_computed = _check_group(
-            group, params, section.attributes, value_store, now, section.time)
+            group, params, section.attributes, value_store, now, section.time, rates)
         seen += group_seen
         computed += group_computed
         yield from output
     if seen and not computed:
         yield Result(state=State.OK, summary="Collecting data")
+    for ratio in RATIOS:
+        yield from _check_ratio(ratio, params, rates, value_store,
+                                now if section.time is None else section.time)
+
+
+@dataclass(frozen=True)
+class Ratio:
+    """A ratio of two averaged rates, with levels and a minimum traffic."""
+
+    name: str  # metric name and value store key
+    label: str
+    numerator: str  # metric names of the rates
+    denominator: str
+    traffic: str  # rate that must reach the minimum for levels to apply
+    traffic_label: str
+    levels_key: str
+    min_rate_key: str
+    upper: bool  # True: levels_upper, False: levels_lower
+
+
+# The reject ratio divides by responses rather than requests: dropped and
+# duplicate requests get no response and would lower the ratio. On
+# 2026-12-08 a production installation lost its database for 1.5 hours;
+# auth responses were 99 to 100 % rejects (normally 60 to 74 %, where one
+# of two redundant requests is rejected on purpose) and accounting answered
+# 0 to 36 % of its requests while the service stayed OK.
+RATIOS = (
+    Ratio("oposs_freeradius_auth_reject_ratio", "Auth reject ratio",
+          "oposs_freeradius_auth_rejects", "oposs_freeradius_auth_responses",
+          "oposs_freeradius_auth_requests", "auth requests",
+          "auth_reject_ratio_upper", "auth_reject_ratio_min_rate", upper=True),
+    Ratio("oposs_freeradius_acct_response_ratio", "Acct response ratio",
+          "oposs_freeradius_acct_responses", "oposs_freeradius_acct_requests",
+          "oposs_freeradius_acct_requests", "acct requests",
+          "acct_response_ratio_lower", "acct_response_ratio_min_rate", upper=False),
+)
+
+DEFAULT_RATIO_PARAMETERS: Mapping[str, Any] = {
+    "ratio_average_minutes": 10,
+    "auth_reject_ratio_upper": ("fixed", (90.0, 97.0)),
+    "auth_reject_ratio_min_rate": 0.3,
+    "acct_response_ratio_lower": ("fixed", (80.0, 50.0)),
+    "acct_response_ratio_min_rate": 0.2,
+}
+
+
+def _param(params: Mapping[str, Any], key: str) -> Any:
+    return params.get(key, DEFAULT_RATIO_PARAMETERS[key])
+
+
+def _check_ratio(
+    ratio: Ratio,
+    params: Mapping[str, Any],
+    rates: Mapping[str, float],
+    value_store: MutableMapping[str, Any],
+    timestamp: float,
+) -> CheckResult:
+    """The ratio of the averaged rates, judged only with enough traffic.
+
+    The two rates are averaged separately and then divided, so a minute
+    with one request weighs less than a minute with a hundred. Nothing is
+    fed into the averages while a rate is missing (first run, counter
+    reset): the run shows no ratio and the averages stay consistent.
+    """
+    names = (ratio.numerator, ratio.denominator, ratio.traffic)
+    if any(name not in rates for name in names):
+        return
+    minutes = float(_param(params, "ratio_average_minutes"))
+    # The acct ratio uses the request rate twice; it is averaged once.
+    average = {
+        name: get_average(value_store, f"{ratio.name}.avg.{name}", timestamp,
+                          rates[name], minutes)
+        for name in dict.fromkeys(names)
+    }
+    numerator = average[ratio.numerator]
+    denominator = average[ratio.denominator]
+    traffic = average[ratio.traffic]
+    if denominator <= 0:
+        return
+    value = min(100.0, 100.0 * numerator / denominator)
+    min_rate = float(_param(params, ratio.min_rate_key))
+    enough = traffic >= min_rate
+    levels = _param(params, ratio.levels_key) if enough else None
+    yield from check_levels(
+        value,
+        levels_upper=levels if ratio.upper else None,
+        levels_lower=None if ratio.upper else levels,
+        metric_name=ratio.name,
+        label=f"{ratio.label} ({minutes:g} min average)",
+        render_func=render.percent,
+        notice_only=True,
+    )
+    if not enough:
+        yield Result(
+            state=State.OK,
+            notice=(f"{ratio.label} not evaluated: {ratio.traffic_label} "
+                    f"{_render_rate(traffic)} below {_render_rate(min_rate)}"),
+        )
 
 
 def check_oposs_freeradius(params: Mapping[str, Any], section: Section) -> CheckResult:
@@ -290,5 +396,5 @@ check_plugin_oposs_freeradius = CheckPlugin(
     discovery_function=discover_oposs_freeradius,
     check_function=check_oposs_freeradius,
     check_ruleset_name="oposs_freeradius",
-    check_default_parameters={},
+    check_default_parameters=dict(DEFAULT_RATIO_PARAMETERS),
 )

@@ -15,6 +15,7 @@ from cmk.rulesets.v1.form_specs import (
     SimpleLevels,
     TimeMagnitude,
     TimeSpan,
+    validators,
 )
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition, Topic
 from cmk_addons.plugins.oposs_freeradius.lib.counters import (
@@ -92,8 +93,97 @@ def _server_elements() -> dict[str, DictElement[Any]]:
     }
 
 
+def _ratio_elements() -> dict[str, DictElement[Any]]:
+    ratios = DictGroup(title=Title("Response ratios"))
+
+    def percent_levels(title: Title, help_text: Help, direction: LevelDirection,
+                       prefill: tuple[float, float]) -> SimpleLevels[float]:
+        return SimpleLevels(
+            title=title,
+            help_text=help_text,
+            form_spec_template=Float(unit_symbol="%"),
+            level_direction=direction,
+            prefill_fixed_levels=DefaultValue(prefill),
+        )
+
+    def min_rate(title: Title, help_text: Help, prefill: float) -> Float:
+        return Float(
+            title=title,
+            help_text=help_text,
+            unit_symbol="/s",
+            prefill=DefaultValue(prefill),
+            custom_validate=(validators.NumberInRange(min_value=0.0),),
+        )
+
+    return {
+        "ratio_average_minutes": DictElement(
+            parameter_form=Integer(
+                title=Title("Averaging horizon of the response ratios"),
+                help_text=Help(
+                    "The rates behind both ratios are averaged exponentially; the values "
+                    "of this horizon carry half the weight. Default: 10 minutes."
+                ),
+                unit_symbol="min",
+                prefill=DefaultValue(10),
+                custom_validate=(validators.NumberInRange(min_value=1),),
+            ),
+            group=ratios,
+            required=False,
+        ),
+        "auth_reject_ratio_upper": DictElement(
+            parameter_form=percent_levels(
+                Title("Upper levels for the auth reject ratio"),
+                Help(
+                    "Access-Rejects as a share of all authentication responses, averaged. "
+                    "Default: WARN at 90 %, CRIT at 97 %."
+                ),
+                LevelDirection.UPPER, (90.0, 97.0),
+            ),
+            group=ratios,
+            required=False,
+        ),
+        "auth_reject_ratio_min_rate": DictElement(
+            parameter_form=min_rate(
+                Title("Minimum auth request rate for the reject ratio levels"),
+                Help(
+                    "Below this averaged rate of authentication requests the reject "
+                    "ratio is shown without levels. Default: 0.3/s."
+                ),
+                0.3,
+            ),
+            group=ratios,
+            required=False,
+        ),
+        "acct_response_ratio_lower": DictElement(
+            parameter_form=percent_levels(
+                Title("Lower levels for the acct response ratio"),
+                Help(
+                    "Accounting responses as a share of accounting requests, averaged. "
+                    "Default: WARN below 80 %, CRIT below 50 %."
+                ),
+                LevelDirection.LOWER, (80.0, 50.0),
+            ),
+            group=ratios,
+            required=False,
+        ),
+        "acct_response_ratio_min_rate": DictElement(
+            parameter_form=min_rate(
+                Title("Minimum acct request rate for the response ratio levels"),
+                Help(
+                    "Below this averaged rate of accounting requests the response "
+                    "ratio is shown without levels. Default: 0.2/s."
+                ),
+                0.2,
+            ),
+            group=ratios,
+            required=False,
+        ),
+    }
+
+
 def _parameter_form() -> Dictionary:
     elements: dict[str, DictElement[Any]] = _server_elements()
+    elements.update(_ratio_elements())
     for group in GROUPS:
         dict_group = DictGroup(title=Title("%s") % group.title)
         for counter in group.counters:
@@ -107,7 +197,9 @@ def _parameter_form() -> Dictionary:
     return Dictionary(
         help_text=Help(
             "State of the FreeRADIUS server and levels on the status server counters. "
-            "Rates are per second; queue lengths and packets per second are current values."
+            "Rates are per second; queue lengths and packets per second are current values. "
+            "The response ratios have levels without a rule; set them to "
+            "\"No levels\" to turn them off."
         ),
         elements=elements,
     )
