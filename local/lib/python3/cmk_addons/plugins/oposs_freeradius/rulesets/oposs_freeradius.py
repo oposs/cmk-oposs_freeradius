@@ -139,10 +139,10 @@ def _ratio_elements() -> dict[str, DictElement[Any]]:
                 title=Title("Averaging horizon of the response ratios"),
                 help_text=Help(
                     "The rates behind both ratios are averaged exponentially; the values "
-                    "of this horizon carry half the weight. Default: 10 minutes."
+                    "of this horizon carry half the weight. Default: 5 minutes."
                 ),
                 unit_symbol="min",
-                prefill=DefaultValue(10),
+                prefill=DefaultValue(5),
                 custom_validate=(validators.NumberInRange(min_value=1),),
             ),
             group=ratios,
@@ -189,9 +189,9 @@ def _ratio_elements() -> dict[str, DictElement[Any]]:
                 Title("Minimum acct request rate for the response ratio levels"),
                 Help(
                     "Below this averaged rate of accounting requests the response "
-                    "ratio is shown without levels. Default: 0.2/s."
+                    "ratio is shown without levels. Default: 0.05/s."
                 ),
-                0.2,
+                0.05,
             ),
             group=ratios,
             required=False,

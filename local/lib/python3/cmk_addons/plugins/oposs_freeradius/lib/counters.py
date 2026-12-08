@@ -125,10 +125,12 @@ def _default_levels() -> dict[str, tuple[str, tuple[float, float]]]:
     requests or rejects depend on the installation and stay informational.
     Rates are per second over the check interval, so a single dropped or
     malformed packet in a one-minute interval (0.017/s) stays below them;
-    a steady stream of them does not.
+    a steady stream of them does not. Dropped requests warn from 0.05/s:
+    in the database outage of 2026-12-08 a server with 0.1 to 0.16 acct
+    requests per second dropped all of them, right at a 0.1/s level.
     """
     error_levels = {
-        "dropped": _upper(0.1, 1.0),        # server overloaded or a module hangs
+        "dropped": _upper(0.05, 0.5),       # overload, hung module, unreachable backend
         "malformed": _upper(0.1, 1.0),      # broken client or wrong secret on a NAS
         "unknown_types": _upper(0.1, 1.0),
         "conflicts": _upper(0.1, 1.0),
@@ -141,8 +143,9 @@ def _default_levels() -> dict[str, tuple[str, tuple[float, float]]]:
             if group.rate and counter.key in error_levels:
                 levels[param_key(group, counter, "upper")] = error_levels[counter.key]
     # A queue that does not drain means requests wait for a worker thread.
+    # With the default 32 threads, 200 waiting requests is a hung server.
     for key in ("len_internal", "len_proxy", "len_auth", "len_acct"):
-        levels[f"queue_{key}_upper"] = _upper(100, 1000)
+        levels[f"queue_{key}_upper"] = _upper(50, 200)
     levels["queue_use_percentage_upper"] = _upper(50.0, 80.0)
     return levels
 
