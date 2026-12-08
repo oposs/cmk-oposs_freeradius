@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The shared counter module is now `lib/oposs_freeradius_counters.py` instead of `lib/counters.py`, a name that says which plugin it belongs to.
+
 ### Fixed
 
 ## 1.0.1 - 2026-12-08

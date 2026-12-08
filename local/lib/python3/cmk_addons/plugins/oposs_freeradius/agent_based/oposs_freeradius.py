@@ -33,7 +33,7 @@ from cmk.agent_based.v2 import (
     get_value_store,
     render,
 )
-from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+from cmk_addons.plugins.oposs_freeradius.lib.oposs_freeradius_counters import (
     DEFAULT_LEVELS,
     GROUPS,
     LENGTH,

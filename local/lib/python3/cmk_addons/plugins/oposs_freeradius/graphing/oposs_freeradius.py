@@ -10,7 +10,7 @@ from cmk.graphing.v1 import Title
 from cmk.graphing.v1.graphs import Graph, MinimalRange
 from cmk.graphing.v1.metrics import Color, DecimalNotation, Metric, TimeNotation, Unit
 from cmk.graphing.v1.perfometers import Closed, FocusRange, Open, Perfometer
-from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+from cmk_addons.plugins.oposs_freeradius.lib.oposs_freeradius_counters import (
     GROUPS,
     LENGTH,
     PERCENT,
