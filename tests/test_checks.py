@@ -6,7 +6,9 @@ import pathlib
 import pytest
 from cmk.agent_based.v2 import Metric, Result, Service, State
 from cmk_addons.plugins.oposs_freeradius.agent_based import oposs_freeradius as plugin
-from cmk_addons.plugins.oposs_freeradius.lib import counters
+from cmk_addons.plugins.oposs_freeradius.lib import (
+    oposs_freeradius_counters as counters,
+)
 
 DATA = pathlib.Path(__file__).resolve().parent / "data"
 START = 1796312504

@@ -10,7 +10,9 @@ from cmk.rulesets.v1.form_specs import (
 )
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition
 from cmk_addons.plugins.oposs_freeradius.agent_based import oposs_freeradius as plugin
-from cmk_addons.plugins.oposs_freeradius.lib import counters
+from cmk_addons.plugins.oposs_freeradius.lib import (
+    oposs_freeradius_counters as counters,
+)
 from cmk_addons.plugins.oposs_freeradius.rulesets import oposs_freeradius as rulesets
 
 

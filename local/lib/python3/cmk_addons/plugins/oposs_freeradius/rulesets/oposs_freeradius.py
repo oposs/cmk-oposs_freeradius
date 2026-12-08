@@ -18,7 +18,7 @@ from cmk.rulesets.v1.form_specs import (
     validators,
 )
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition, Topic
-from cmk_addons.plugins.oposs_freeradius.lib.counters import (
+from cmk_addons.plugins.oposs_freeradius.lib.oposs_freeradius_counters import (
     DEFAULT_LEVELS,
     GROUPS,
     LENGTH,

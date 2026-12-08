@@ -287,7 +287,7 @@ local/lib/python3/cmk_addons/plugins/oposs_freeradius/
 ├── agent_based/oposs_freeradius.py   # Section parser and check
 ├── checkman/oposs_freeradius         # Check manual page
 ├── graphing/oposs_freeradius.py      # Metrics, graphs, perfometer
-├── lib/counters.py                   # Counter table shared by check, rules, graphs
+├── lib/oposs_freeradius_counters.py  # Counter table shared by check, rules, graphs
 └── rulesets/
     ├── oposs_freeradius.py           # Levels rule "FreeRADIUS"
     └── bakery.py                     # Agent rule "FreeRADIUS status server (Linux)"
