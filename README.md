@@ -150,13 +150,13 @@ the check interval; levels on queues apply to the current value.
 
 | Counter | WARN at | CRIT at |
 |---|---|---|
-| Dropped requests (auth, acct, proxy) | 0.1/s | 1/s |
+| Dropped requests (auth, acct, proxy) | 0.05/s | 0.5/s |
 | Malformed requests | 0.1/s | 1/s |
 | Unknown packet types | 0.1/s | 1/s |
 | Conflicts (auth, acct) | 0.1/s | 1/s |
 | Duplicate requests | 1/s | 5/s |
 | Invalid requests (unknown clients) | 1/s | 10/s |
-| Queue length (internal, proxy, auth, acct) | 100 | 1000 |
+| Queue length (internal, proxy, auth, acct) | 50 | 200 |
 | Queue use | 50 % | 80 % |
 | Busy threads (active of max) | 80 % | 95 % |
 | Uptime (lower level) | below 10 minutes | |
@@ -165,8 +165,8 @@ the check interval; levels on queues apply to the current value.
 | Acct response ratio (answered acct requests, lower level) | below 80 % | below 50 % |
 
 A single event in a one-minute check interval is 0.017/s and stays below the
-rate levels. The two ratios use rates averaged over 10 minutes and apply only
-from 0.3 auth requests or 0.2 acct requests per second; below that they are
+rate levels. The two ratios use rates averaged over 5 minutes and apply only
+from 0.3 auth requests or 0.05 acct requests per second; below that they are
 shown without levels. Both are metrics in the graph
 **FreeRADIUS response ratios**. The rates of requests, accepts and rejects
 depend on the installation and have no default levels.
@@ -180,7 +180,7 @@ the default secret are in its **Server** group.
 In its **Response ratios** group the same rule sets:
 
 - `ratio_average_minutes` (Averaging horizon of the response ratios):
-  Default 10 minutes.
+  Default 5 minutes.
 - `auth_reject_ratio_upper` (Upper levels for the auth reject ratio): Default
   WARN at 90 %, CRIT at 97 %.
 - `auth_reject_ratio_min_rate` (Minimum auth request rate for the reject
@@ -188,7 +188,7 @@ In its **Response ratios** group the same rule sets:
 - `acct_response_ratio_lower` (Lower levels for the acct response ratio):
   Default WARN below 80 %, CRIT below 50 %.
 - `acct_response_ratio_min_rate` (Minimum acct request rate for the response
-  ratio levels): Default 0.2/s.
+  ratio levels): Default 0.05/s.
 
 Set a level to **No levels** to turn it off.
 
@@ -201,9 +201,9 @@ Below the minimum request rate, also averaged, a ratio is shown without
 levels.
 
 From a reject ratio of 74 % a complete database outage reaches WARN after
-about 14 minutes and CRIT after about 32 minutes. The acct response ratio
-falls from 100 % and reaches WARN after about 4 minutes and CRIT after about
-11 minutes. A shorter horizon alarms sooner.
+about 7 minutes and CRIT after about 16 minutes. The acct response ratio
+falls from 100 % and reaches WARN after about 2 minutes and CRIT after about
+5 minutes. A shorter horizon alarms sooner.
 
 ## Service output
 

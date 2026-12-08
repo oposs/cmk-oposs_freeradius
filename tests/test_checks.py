@@ -483,8 +483,8 @@ def test_ratios_normal_operation_ok():
     assert metrics[ACCT_RESPONSE] == pytest.approx(100.0)
     # Within levels the ratios stay out of the summary.
     assert not any("ratio" in r.summary for r in results_of(output) if r.summary)
-    assert ratio_results(output, "Auth reject ratio (10 min average)")
-    assert ratio_results(output, "Acct response ratio (10 min average)")
+    assert ratio_results(output, "Auth reject ratio (5 min average)")
+    assert ratio_results(output, "Acct response ratio (5 min average)")
 
 
 def test_ratio_metrics_carry_levels():
@@ -507,7 +507,7 @@ def test_ratios_outage_crit_after_averaging():
     assert metrics[ACCT_RESPONSE] < 50.0
     crit = [r for r in results_of(output) if r.state is State.CRIT]
     assert [r.summary.split(":")[0] for r in crit] == [
-        "Auth reject ratio (10 min average)", "Acct response ratio (10 min average)"]
+        "Auth reject ratio (5 min average)", "Acct response ratio (5 min average)"]
 
 
 def test_ratios_outage_escalate_over_time():
@@ -520,11 +520,12 @@ def test_ratios_outage_escalate_over_time():
                        ratio_results(output, "Acct response ratio")[0].state))
     auth = [a for a, _ in states]
     acct = [b for _, b in states]
-    # Accounting drops from 100 % and is CRIT after about 10 minutes; the reject
-    # ratio starts from 74 % and needs longer to pass 90 % and 97 %.
-    assert acct[:3] == [State.OK] * 3
-    assert State.CRIT in acct[8:12]
-    assert auth[:10] == [State.OK] * 10
+    # Accounting drops from 100 % and is CRIT after about 5 minutes; the reject
+    # ratio starts from 74 % and is WARN after about 7, CRIT after about 16.
+    assert acct[0] is State.OK
+    assert State.CRIT in acct[3:6]
+    assert auth[:5] == [State.OK] * 5
+    assert State.CRIT in auth[14:18]
     assert State.WARN in auth
     assert auth[-1] is State.CRIT
     # Levels escalate and never fall back while the outage lasts.
@@ -543,20 +544,20 @@ def test_ratios_recover_after_outage():
 
 def test_ratios_low_traffic_not_evaluated():
     traffic = Traffic()
-    output = traffic.minutes(30, auth=0.2, reject=1.0, acct=0.1, answered=0.0)
+    output = traffic.minutes(30, auth=0.2, reject=1.0, acct=0.03, answered=0.0)
     assert worst(output) is State.OK
     metrics = metrics_of(output)
     assert metrics[AUTH_REJECT] == pytest.approx(100.0)
     assert metrics[ACCT_RESPONSE] == pytest.approx(0.0)
     details = [r.details for r in results_of(output)]
     assert "Auth reject ratio not evaluated: auth requests 0.20/s below 0.30/s" in details
-    assert "Acct response ratio not evaluated: acct requests 0.10/s below 0.20/s" in details
+    assert "Acct response ratio not evaluated: acct requests 0.03/s below 0.05/s" in details
 
 
 def test_ratios_minimum_rate_from_rule():
-    params = {"auth_reject_ratio_min_rate": 0.1, "acct_response_ratio_min_rate": 0.05}
+    params = {"auth_reject_ratio_min_rate": 0.1, "acct_response_ratio_min_rate": 0.02}
     traffic = Traffic()
-    output = traffic.minutes(30, auth=0.2, reject=1.0, acct=0.1, answered=0.0, params=params)
+    output = traffic.minutes(30, auth=0.2, reject=1.0, acct=0.03, answered=0.0, params=params)
     assert worst(output) is State.CRIT
 
 
@@ -577,8 +578,8 @@ def test_ratios_levels_from_rule():
               "acct_response_ratio_lower": ("fixed", (101.0, 0.0))}
     output = normal(Traffic(), params=params)
     states = {r.summary.split(":")[0]: r.state for r in results_of(output) if r.summary}
-    assert states["Auth reject ratio (10 min average)"] is State.WARN
-    assert states["Acct response ratio (10 min average)"] is State.WARN
+    assert states["Auth reject ratio (5 min average)"] is State.WARN
+    assert states["Acct response ratio (5 min average)"] is State.WARN
 
 
 def test_ratios_shorter_horizon_alarms_sooner():

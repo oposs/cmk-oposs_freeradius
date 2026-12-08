@@ -327,7 +327,9 @@ class Ratio:
 # 2026-12-08 a production installation lost its database for 1.5 hours;
 # auth responses were 99 to 100 % rejects (normally 60 to 74 %, where one
 # of two redundant requests is rejected on purpose) and accounting answered
-# 0 to 36 % of its requests while the service stayed OK.
+# 0 to 36 % of its requests while the service stayed OK. Its normal acct
+# rate of 0.10 to 0.16/s sets the acct minimum rate at 0.05/s; a 10 minute
+# horizon took about 31 minutes to reach CRIT on the reject ratio, 5 about 16.
 RATIOS = (
     Ratio("oposs_freeradius_auth_reject_ratio", "Auth reject ratio",
           "oposs_freeradius_auth_rejects", "oposs_freeradius_auth_responses",
@@ -340,11 +342,11 @@ RATIOS = (
 )
 
 DEFAULT_RATIO_PARAMETERS: Mapping[str, Any] = {
-    "ratio_average_minutes": 10,
+    "ratio_average_minutes": 5,
     "auth_reject_ratio_upper": ("fixed", (90.0, 97.0)),
     "auth_reject_ratio_min_rate": 0.3,
     "acct_response_ratio_lower": ("fixed", (80.0, 50.0)),
-    "acct_response_ratio_min_rate": 0.2,
+    "acct_response_ratio_min_rate": 0.05,
 }
 
 DEFAULT_PARAMETERS: Mapping[str, Any] = {
