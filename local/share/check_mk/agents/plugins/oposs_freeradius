@@ -24,7 +24,7 @@ from typing import Any, Dict, Tuple
 
 # Create release PR writes the released version here (version_files in
 # .github/repo-infra.json)
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 
 SECTION_HEADER = "<<<oposs_freeradius:sep(0)>>>"
 FORMAT_VERSION = 1
